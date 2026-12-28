@@ -1,0 +1,363 @@
+package dev.eloadoa.guilds;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.*;
+import org.bukkit.*;
+import org.bukkit.command.*;
+import org.bukkit.entity.Player;
+import org.bukkit.event.*;
+import org.bukkit.event.inventory.*;
+import org.bukkit.event.player.*;
+import org.bukkit.inventory.*;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.plugin.java.JavaPlugin;
+import java.io.IOException;
+import java.time.Clock;
+import java.util.*;
+import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.stream.Collectors;
+import static dev.eloadoa.guilds.GuildService.*;
+
+public final class EloadoaGuilds extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
+    private static final TextColor GOLD = TextColor.color(0xE9B75B), PURPLE = TextColor.color(0xB18DF4);
+    private static final String USE = "eloadoa.guilds.use", CHAT = "eloadoa.guilds.chat", ADMIN = "eloadoa.guilds.admin";
+    private GuildService service;
+    private final Map<UUID,Long> lastChat = new HashMap<>();
+    private final Map<UUID,Long> lastInvite = new HashMap<>(), lastMutation = new HashMap<>();
+    @Override public void onEnable() {
+        saveDefaultConfig();
+        try {
+            service = new GuildService(getDataFolder().toPath().resolve("guilds.properties"),
+                Math.clamp(getConfig().getInt("max-members",10),2,40),
+                Math.clamp(getConfig().getInt("max-guilds",500),1,2000),
+                Math.clamp(getConfig().getInt("invite-expiry-seconds",600),60,3600),
+                Clock.systemUTC(),e -> getLogger().log(Level.SEVERE,"Guild save failed",e));
+        } catch (IOException e) {
+            getLogger().log(Level.SEVERE,"Guild data could not be loaded. Disabling without altering existing data.",e);
+            getServer().getPluginManager().disablePlugin(this); return;
+        }
+        for (String name : List.of("guild","gc")) {
+            PluginCommand c = Objects.requireNonNull(getCommand(name));
+            c.setExecutor(this); c.setTabCompleter(this);
+        }
+        getServer().getPluginManager().registerEvents(this,this);
+        getLogger().info("EloadoaGuilds enabled: "+service.all().size()+" guilds loaded.");
+    }
+    @Override public void onDisable() {
+        for (Player p : Bukkit.getOnlinePlayers()) if (p.getOpenInventory().getTopInventory().getHolder() instanceof Menu) p.closeInventory();
+        lastChat.clear(); lastInvite.clear(); lastMutation.clear();
+    }
+    private static Component c(String s, TextColor color) { return Component.text(s,color).decoration(TextDecoration.ITALIC,false); }
+    private static Component prefix() { return c("GUILDS",GOLD).decorate(TextDecoration.BOLD).append(c(" » ",NamedTextColor.DARK_GRAY)); }
+    private static void msg(Player p,String s) { p.sendMessage(prefix().append(c(s,NamedTextColor.GRAY))); }
+    private static void success(Player p,String s) { p.sendMessage(prefix().append(c(s,NamedTextColor.GREEN))); }
+    private static void error(Player p,String s) { p.sendMessage(prefix().append(c(s,NamedTextColor.RED))); }
+    private static String join(String[] a,int start) { return String.join(" ",Arrays.copyOfRange(a,start,a.length)); }
+    private static void need(String[] a,int n,String usage) { if(a.length<n) throw new Denied("Usage: "+usage); }
+    private static void exact(String[] a,int n,String usage) { if(a.length!=n) throw new Denied("Usage: "+usage); }
+    private static void confirm(String[] a,String usage) {
+        if(a.length!=2 || !a[1].equalsIgnoreCase("confirm")) throw new Denied("To confirm, type "+usage);
+    }
+    private static String label(Guild g) { return g.tag().isEmpty()?g.name():"["+g.tag()+"] "+g.name(); }
+    private static void notify(UUID player,String message) { Player p=Bukkit.getPlayer(player); if(p!=null) msg(p,message); }
+    private static void tellGuild(Guild g,String text) { for(UUID id:g.members().keySet()) notify(id,text); }
+    @EventHandler public void onJoin(PlayerJoinEvent e) {
+        try { service.refreshName(e.getPlayer().getUniqueId(),e.getPlayer().getName()); }
+        catch (Denied ex) { error(e.getPlayer(),ex.getMessage()); }
+    }
+    @EventHandler public void onQuit(PlayerQuitEvent e) { lastChat.remove(e.getPlayer().getUniqueId()); lastInvite.remove(e.getPlayer().getUniqueId()); lastMutation.remove(e.getPlayer().getUniqueId()); }
+    @Override public boolean onCommand(CommandSender sender, Command command, String used, String[] args) {
+        if(command.getName().equalsIgnoreCase("guild") && args.length>0 && args[0].equalsIgnoreCase("admin")) {
+            if(!sender.hasPermission(ADMIN)){sender.sendMessage(prefix().append(c("Guild moderation permission required.",NamedTextColor.RED)));return true;}
+            try { admin(sender,args); }
+            catch(Denied e){sender.sendMessage(prefix().append(c(e.getMessage(),NamedTextColor.RED)));}
+            return true;
+        }
+        if (!(sender instanceof Player p)) { sender.sendMessage("This command is for players."); return true; }
+        if (!p.hasPermission(USE)) { error(p,"You do not have guild access."); return true; }
+        try {
+            if (command.getName().equalsIgnoreCase("gc")) { chat(p,join(args,0)); return true; }
+            if(args.length==0) { mainMenu(p); return true; }
+            UUID id=p.getUniqueId();
+            String sub=args[0].toLowerCase(Locale.ROOT);
+            if(Set.of("create","invite","accept","decline","leave","kick","promote","demote","transfer","disband","tag","description","desc").contains(sub)) throttleMutation(p);
+            switch(sub) {
+                case "help" -> help(p);
+                case "create" -> { need(args,2,"/guild create <name>"); Guild g=service.create(id,p.getName(),join(args,1)); success(p,"Welcome to "+g.name()+"!"); mainMenu(p); }
+                case "invite" -> {
+                    exact(args,2,"/guild invite <player>");
+                    Player target=Bukkit.getPlayerExact(args[1]);
+                    if(target==null || !target.hasPermission(USE)) throw new Denied("That player must be online and have guild access.");
+                    long now=System.currentTimeMillis();
+                    if(now-lastInvite.getOrDefault(id,0L)<3000L) throw new Denied("Wait a few seconds before inviting again.");
+                    service.invite(id,target.getUniqueId()); lastInvite.put(id,now);
+                    Guild g=service.requireGuild(id);
+                    success(p,"Invitation sent to "+target.getName()+".");
+                    msg(target,p.getName()+" invited you to "+g.name()+". Open /guild invites to accept or decline.");
+                }
+                case "invites" -> inviteMenu(p);
+                case "accept" -> { need(args,2,"/guild accept <guild name>"); accept(p,service.lookup(join(args,1)).id()); }
+                case "decline" -> { need(args,2,"/guild decline <guild name>"); service.decline(id,service.lookup(join(args,1)).id()); success(p,"Invitation declined."); }
+                case "leave" -> { confirm(args,"/guild leave confirm"); Guild g=service.requireGuild(id); service.leave(id); service.all().stream().filter(x->x.id().equals(g.id())).findFirst().ifPresent(x->tellGuild(x,p.getName()+" left the guild.")); success(p,"You left "+g.name()+"."); }
+                case "kick" -> {
+                    exact(args,2,"/guild kick <member>"); Guild g=service.requireGuild(id); Member target=byName(g,args[1]);
+                    service.kick(id,target.id()); notify(target.id(),"You were removed from "+g.name()+"."); success(p,target.name()+" was removed.");
+                }
+                case "promote","demote" -> {
+                    exact(args,2,"/guild "+args[0]+" <member>"); Member target=byName(service.requireGuild(id),args[1]);
+                    Role role=args[0].equalsIgnoreCase("promote")?Role.OFFICER:Role.MEMBER;
+                    service.changeRole(id,target.id(),role); notify(target.id(),"Your guild role is now "+roleName(role)+"."); success(p,target.name()+" is now "+roleName(role)+".");
+                }
+                case "transfer" -> {
+                    exact(args,3,"/guild transfer <member> confirm");
+                    if(!args[2].equalsIgnoreCase("confirm")) throw new Denied("You must confirm the leadership transfer.");
+                    Member target=byName(service.requireGuild(id),args[1]); service.transfer(id,target.id());
+                    tellGuild(service.requireGuild(id),target.name()+" is the new guild leader.");
+                }
+                case "disband" -> {
+                    confirm(args,"/guild disband confirm"); Guild g=service.requireGuild(id); service.disband(id); tellGuild(g,g.name()+" has been disbanded.");
+                }
+                case "tag" -> { exact(args,2,"/guild tag <tag|clear>"); Guild g=service.tag(id,args[1]); success(p,g.tag().isEmpty()?"Guild tag cleared.":"Guild tag set to ["+g.tag()+"]."); }
+                case "description","desc" -> { need(args,2,"/guild description <text|clear>"); String d=join(args,1); service.description(id,d.equalsIgnoreCase("clear")?"":d); success(p,"Guild description updated."); }
+                case "members" -> memberMenu(p);
+                case "settings","manage" -> managementMenu(p);
+                case "info" -> info(p,args.length==1?service.requireGuild(id):service.lookup(join(args,1)));
+                case "list" -> directoryMenu(p,0);
+                case "chat" -> chat(p,join(args,1));
+                default -> help(p);
+            }
+        } catch(Denied e) { error(p,e.getMessage()); }
+        return true;
+    }
+    private void admin(CommandSender sender,String[] args) {
+        if(args.length<2 || args[1].equalsIgnoreCase("help")) {
+            sender.sendMessage("/guild admin list [page]");
+            sender.sendMessage("/guild admin rename <guild UUID> <new name>");
+            sender.sendMessage("/guild admin clear <guild UUID> <tag|description>");
+            sender.sendMessage("/guild admin disband <guild UUID> confirm");
+            return;
+        }
+        if(args[1].equalsIgnoreCase("list")) {
+            List<Guild> list=service.all().stream().sorted(Comparator.comparing(Guild::name,String.CASE_INSENSITIVE_ORDER)).toList();
+            int last=Math.max(1,(list.size()+19)/20),page=1;
+            if(args.length>2)try{page=Integer.parseInt(args[2]);}catch(NumberFormatException e){throw new Denied("Page must be a number.");}
+            if(page<1||page>last)throw new Denied("Page must be between 1 and "+last+".");
+            sender.sendMessage("Guilds: "+list.size()+" | Page "+page+"/"+last);
+            for(int i=(page-1)*20;i<Math.min(page*20,list.size());i++) {
+                Guild g=list.get(i);sender.sendMessage(g.id()+" | "+label(g)+" | "+g.members().size()+" members");
+            }
+            return;
+        }
+        need(args,3,"/guild admin help");
+        UUID gid;
+        try{gid=UUID.fromString(args[2]);}catch(IllegalArgumentException e){throw new Denied("Use a guild UUID from /guild admin list.");}
+        Guild before=service.byId(gid);String action=args[1].toLowerCase(Locale.ROOT);
+        switch(action){
+            case "rename" -> {need(args,4,"/guild admin rename <guild UUID> <new name>");Guild g=service.adminRename(gid,join(args,3));tellGuild(g,"Staff renamed your guild to "+g.name()+".");}
+            case "clear" -> {exact(args,4,"/guild admin clear <guild UUID> <tag|description>");String field=args[3].toLowerCase(Locale.ROOT);if(!Set.of("tag","description").contains(field))throw new Denied("Choose tag or description.");Guild g=service.adminClear(gid,field.equals("tag"));tellGuild(g,"Staff cleared your guild "+field+".");}
+            case "disband" -> {exact(args,4,"/guild admin disband <guild UUID> confirm");if(!args[3].equalsIgnoreCase("confirm"))throw new Denied("Explicit confirmation is required.");service.adminDisband(gid);tellGuild(before,"Staff disbanded "+before.name()+".");}
+            default -> throw new Denied("Unknown action. Use /guild admin help.");
+        }
+        getLogger().info("Guild moderation: "+sender.getName()+" | "+action+" | "+gid);
+        sender.sendMessage(prefix().append(c("Guild updated.",NamedTextColor.GREEN)));
+    }
+    private void throttleMutation(Player p) {
+        long now=System.nanoTime(); Long previous=lastMutation.get(p.getUniqueId());
+        if(previous!=null && now-previous<1_000_000_000L)throw new Denied("Wait a second before making another guild change.");
+        lastMutation.put(p.getUniqueId(),now);
+    }
+    private void accept(Player p,UUID guildId) {
+        Guild g=service.accept(p.getUniqueId(),p.getName(),guildId);
+        tellGuild(g,p.getName()+" joined "+g.name()+"!"); mainMenu(p);
+    }
+    private void chat(Player p,String raw) {
+        if(!p.hasPermission(CHAT))throw new Denied("You cannot send guild chat messages.");
+        Guild g=service.requireGuild(p.getUniqueId()); String text=raw.strip();
+        if(text.isEmpty() || text.length()>250 || text.codePoints().anyMatch(Character::isISOControl)) throw new Denied("Usage: /gc <message> (1-250 characters)");
+        long now=System.currentTimeMillis();
+        if(now-lastChat.getOrDefault(p.getUniqueId(),0L)<1000L) throw new Denied("Please slow down.");
+        lastChat.put(p.getUniqueId(),now);
+        Component line=c("GUILD",PURPLE).decorate(TextDecoration.BOLD).append(c(" » ",NamedTextColor.DARK_GRAY))
+            .append(c(p.getName(),GOLD)).append(c(": ",NamedTextColor.GRAY)).append(c(text,NamedTextColor.WHITE));
+        for(UUID id:g.members().keySet()) { Player recipient=Bukkit.getPlayer(id); if(recipient!=null && recipient.hasPermission(USE)) recipient.sendMessage(line); }
+    }
+    private static String roleName(Role role) { return switch(role){case LEADER -> "Leader";case OFFICER -> "Officer";case MEMBER -> "Member";}; }
+    private void info(Player p,Guild g) {
+        msg(p,label(g)+" | "+g.members().size()+"/"+service.maxMembers()+" members");
+        msg(p,"Leader: "+g.members().values().stream().filter(m->m.role()==Role.LEADER).findFirst().orElseThrow().name());
+        if(!g.description().isEmpty()) msg(p,g.description());
+    }
+    private void help(Player p) {
+        msg(p,"/guild • Open your guild dashboard");
+        msg(p,"/guild create <name> • Found a guild");
+        msg(p,"/guild list | invites | members | info | settings");
+        msg(p,"/guild invite <player> | accept <guild> | decline <guild>");
+        msg(p,"/gc <message> • Private guild chat");
+        msg(p,"/guild leave confirm • Leave your guild");
+        service.find(p.getUniqueId()).ifPresent(g -> {
+            Role r=g.members().get(p.getUniqueId()).role();
+            if(r!=Role.MEMBER) msg(p,"/guild kick <member>");
+            if(r==Role.LEADER) {
+                msg(p,"/guild promote|demote <member> | tag <tag|clear>");
+                msg(p,"/guild description <text> | transfer <member> confirm");
+                msg(p,"/guild disband confirm");
+            }
+        });
+    }
+    private static final class Menu implements InventoryHolder {
+        private Inventory inventory;
+        private final UUID viewer;
+        private final Map<Integer,Consumer<Player>> left=new HashMap<>(),right=new HashMap<>();
+        Menu(UUID viewer){this.viewer=viewer;}
+        @Override public Inventory getInventory(){return inventory;}
+    }
+    private Menu menu(Player p,String title,int size) {
+        Menu m=new Menu(p.getUniqueId());
+        m.inventory=Bukkit.createInventory(m,size,c("ELOADOA  /  ",GOLD).append(c(title,PURPLE).decorate(TextDecoration.BOLD)));
+        return m;
+    }
+    private static ItemStack item(Material mat,String name,TextColor color,String... lore) {
+        ItemStack stack=new ItemStack(mat);
+        ItemMeta meta=stack.getItemMeta();
+        meta.displayName(c(name,color).decorate(TextDecoration.BOLD));
+        meta.lore(Arrays.stream(lore).map(s->c(s,NamedTextColor.GRAY)).toList());
+        stack.setItemMeta(meta);return stack;
+    }
+    private static void put(Menu m,int slot,Material mat,String title,TextColor color,Consumer<Player> action,String... lore) {
+        m.inventory.setItem(slot,item(mat,title,color,lore)); if(action!=null)m.left.put(slot,action);
+    }
+    private static void border(Menu m) {
+        for(int i=0;i<m.inventory.getSize();i++) if(i<9 || i>=m.inventory.getSize()-9 || i%9==0 || i%9==8)
+            m.inventory.setItem(i,item(Material.GRAY_STAINED_GLASS_PANE," ",NamedTextColor.GRAY));
+    }
+    private static void prompt(Player p,String command) { p.closeInventory(); msg(p,command); }
+    private void mainMenu(Player p) {
+        Menu m=menu(p,"GUILDS",45); border(m);
+        Optional<Guild> current=service.find(p.getUniqueId());
+        if(current.isEmpty()) {
+            put(m,13,Material.NETHER_STAR,"Find your people",GOLD,null,"Create a guild or join via invitation.","Guilds are exclusive to Eloadoa SMP.");
+            put(m,20,Material.WRITABLE_BOOK,"Create a guild",NamedTextColor.GREEN,v->prompt(v,"Type /guild create <name>"),"Choose a unique name.","Start with "+service.maxMembers()+" member slots.","Click for command");
+            put(m,22,Material.PAPER,"Invitations",PURPLE,this::inviteMenu,service.invitations(p.getUniqueId()).size()+" pending invitations","Click to view");
+            put(m,24,Material.COMPASS,"Browse guilds",GOLD,v->directoryMenu(v,0),service.all().size()+" established guilds","Click to explore");
+        } else {
+            Guild g=current.get(); Role r=g.members().get(p.getUniqueId()).role();
+            long online=g.members().keySet().stream().filter(id->Bukkit.getPlayer(id)!=null).count();
+            put(m,13,Material.SHIELD,label(g),GOLD,null,roleName(r)+" • "+g.members().size()+"/"+service.maxMembers()+" members",online+" online",g.description().isEmpty()?"No description set.":g.description());
+            put(m,20,Material.PLAYER_HEAD,"Members",PURPLE,this::memberMenu,"View roles and online status");
+            put(m,22,Material.WRITABLE_BOOK,"Guild chat",NamedTextColor.GREEN,v->prompt(v,"Type /gc <message> to chat privately."),"Only your online guild members can read it.");
+            put(m,24,Material.COMPARATOR,"Guild management",GOLD,this::managementMenu,"Your role: "+roleName(r),"View available commands");
+            put(m,29,Material.EXPERIENCE_BOTTLE,"Guild progression",NamedTextColor.DARK_GRAY,null,"Coming in the next update.","Levels, XP and challenges");
+            put(m,31,Material.COMPASS,"Browse guilds",GOLD,v->directoryMenu(v,0),service.all().size()+" established guilds");
+            put(m,33,Material.BOOK,"Guild commands",PURPLE,v->{v.closeInventory();help(v);},"View your available commands");
+        }
+        put(m,40,Material.BARRIER,"Close",NamedTextColor.RED,Player::closeInventory);
+        p.openInventory(m.inventory);
+    }
+    private void memberMenu(Player p) {
+        Guild g=service.requireGuild(p.getUniqueId()); Menu m=menu(p,"MEMBERS",54);
+        List<Member> members=g.members().values().stream().sorted(Comparator.comparing(Member::role).thenComparing(Member::name,String.CASE_INSENSITIVE_ORDER)).toList();
+        int i=0;
+        for(Member member:members) {
+            if(i>=45)break;
+            boolean online=Bukkit.getPlayer(member.id())!=null;
+            TextColor color=member.role()==Role.LEADER?GOLD:member.role()==Role.OFFICER?PURPLE:NamedTextColor.WHITE;
+            put(m,i++,online?Material.PLAYER_HEAD:Material.SKELETON_SKULL,member.name(),color,null,roleName(member.role()),online?"Online":"Offline");
+        }
+        put(m,45,Material.ARROW,"Back",GOLD,this::mainMenu);
+        if(g.members().get(p.getUniqueId()).role()!=Role.MEMBER)put(m,49,Material.PAPER,"Invite player",NamedTextColor.GREEN,v->prompt(v,"Type /guild invite <online player>."));
+        put(m,53,Material.BARRIER,"Close",NamedTextColor.RED,Player::closeInventory);
+        p.openInventory(m.inventory);
+    }
+    private void managementMenu(Player p) {
+        Guild g=service.requireGuild(p.getUniqueId()); Role r=g.members().get(p.getUniqueId()).role();
+        Menu m=menu(p,"MANAGEMENT",45); border(m);
+        put(m,13,Material.SHIELD,"Your role: "+roleName(r),GOLD,null,"Management actions are role-restricted.");
+        if(r!=Role.MEMBER) {
+            put(m,20,Material.PAPER,"Invite",NamedTextColor.GREEN,v->prompt(v,"/guild invite <online player>"));
+            put(m,21,Material.IRON_DOOR,"Remove member",PURPLE,v->prompt(v,"/guild kick <member>"));
+        }
+        if(r==Role.LEADER) {
+            put(m,22,Material.NAME_TAG,"Change tag",GOLD,v->prompt(v,"/guild tag <tag|clear>"),"2-6 letters or numbers");
+            put(m,23,Material.WRITABLE_BOOK,"Description",PURPLE,v->prompt(v,"/guild description <text|clear>"));
+            put(m,24,Material.GOLDEN_HELMET,"Member roles",GOLD,v->prompt(v,"/guild promote <member> or /guild demote <member>"));
+            put(m,30,Material.GOLD_BLOCK,"Transfer leadership",NamedTextColor.RED,v->prompt(v,"/guild transfer <member> confirm"),"Requires explicit command confirmation.");
+            put(m,32,Material.TNT,"Disband guild",NamedTextColor.RED,v->prompt(v,"/guild disband confirm"),"Permanently removes the guild.","Requires explicit command confirmation.");
+        } else {
+            put(m,31,Material.OAK_DOOR,"Leave guild",NamedTextColor.RED,v->prompt(v,"/guild leave confirm"),"Requires explicit command confirmation.");
+        }
+        put(m,36,Material.ARROW,"Back",GOLD,this::mainMenu);
+        put(m,44,Material.BARRIER,"Close",NamedTextColor.RED,Player::closeInventory);
+        p.openInventory(m.inventory);
+    }
+    private void inviteMenu(Player p) {
+        Menu m=menu(p,"INVITATIONS",27);
+        List<Guild> invites=service.invitations(p.getUniqueId());
+        int index=0;
+        for(Guild g:invites) {
+            int slot=index++;
+            put(m,slot,Material.PAPER,label(g),PURPLE,v->{throttleMutation(v);accept(v,g.id());},"Left-click to join","Right-click to decline");
+            m.right.put(slot,v->{throttleMutation(v);service.decline(v.getUniqueId(),g.id());success(v,"Invitation declined.");inviteMenu(v);});
+        }
+        if(invites.isEmpty())put(m,13,Material.BOOK,"No invitations",NamedTextColor.GRAY,null,"Ask a guild leader or officer for an invitation.");
+        put(m,18,Material.ARROW,"Back",GOLD,this::mainMenu);
+        put(m,26,Material.BARRIER,"Close",NamedTextColor.RED,Player::closeInventory);
+        p.openInventory(m.inventory);
+    }
+    private void directoryMenu(Player p,int requested) {
+        List<Guild> list=service.all().stream().sorted(Comparator.comparing(Guild::name,String.CASE_INSENSITIVE_ORDER)).toList();
+        int last=Math.max(0,(list.size()-1)/45),page=Math.clamp(requested,0,last);
+        Menu m=menu(p,"DIRECTORY",54);
+        for(int n=page*45;n<Math.min((page+1)*45,list.size());n++) {
+            Guild g=list.get(n);
+            put(m,n%45,Material.SHIELD,label(g),GOLD,v->{v.closeInventory();info(v,service.lookup(g.name()));},g.members().size()+" members",g.description().isEmpty()?"Invite-only guild":g.description(),"Click to view details");
+        }
+        if(list.isEmpty())put(m,22,Material.BOOK,"No guilds yet",NamedTextColor.GRAY,null,"Be the first to create one.");
+        put(m,45,Material.ARROW,"Back",GOLD,this::mainMenu);
+        if(page>0)put(m,47,Material.SPECTRAL_ARROW,"Previous page",PURPLE,v->directoryMenu(v,page-1));
+        put(m,49,Material.PAPER,"Page "+(page+1)+"/"+(last+1),GOLD,null);
+        if(page<last)put(m,51,Material.SPECTRAL_ARROW,"Next page",PURPLE,v->directoryMenu(v,page+1));
+        put(m,53,Material.BARRIER,"Close",NamedTextColor.RED,Player::closeInventory);
+        p.openInventory(m.inventory);
+    }
+    @EventHandler(priority=EventPriority.HIGHEST)
+    public void click(InventoryClickEvent e) {
+        if(!(e.getView().getTopInventory().getHolder() instanceof Menu m))return;
+        e.setCancelled(true);
+        if(!(e.getWhoClicked() instanceof Player p) || !p.getUniqueId().equals(m.viewer) || !p.hasPermission(USE))return;
+        if(e.getRawSlot()<0 || e.getRawSlot()>=m.inventory.getSize())return;
+        Consumer<Player> action=e.getClick()==ClickType.LEFT?m.left.get(e.getRawSlot()):e.getClick()==ClickType.RIGHT?m.right.get(e.getRawSlot()):null;
+        if(action==null)return;
+        // Inventory transitions are deferred out of InventoryClickEvent, as required by Bukkit.
+        Bukkit.getScheduler().runTask(this,()->{
+            if(!p.isOnline() || !p.hasPermission(USE) || p.getOpenInventory().getTopInventory().getHolder()!=m)return;
+            try {action.accept(p);}catch(Denied ex){error(p,ex.getMessage());mainMenu(p);}
+        });
+    }
+    @EventHandler(priority=EventPriority.HIGHEST)
+    public void drag(InventoryDragEvent e) {if(e.getView().getTopInventory().getHolder() instanceof Menu)e.setCancelled(true);}
+    @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] a) {
+        if(!(sender instanceof Player p)||!p.hasPermission(USE)||!command.getName().equals("guild")||a.length==0)return List.of();
+        Optional<Guild> g=service.find(p.getUniqueId());List<String> options=new ArrayList<>();
+        if(a.length==1) {
+            options.addAll(List.of("help","list","info","invites"));
+            if(p.hasPermission(ADMIN))options.add("admin");
+            if(g.isEmpty())options.addAll(List.of("create","accept","decline"));
+            else{
+                options.addAll(List.of("members","settings","chat","leave"));
+                Role r=g.get().members().get(p.getUniqueId()).role();
+                if(r!=Role.MEMBER)options.addAll(List.of("invite","kick"));
+                if(r==Role.LEADER)options.addAll(List.of("promote","demote","tag","description","transfer","disband"));
+            }
+        } else if(a.length==2) {
+            String sub=a[0].toLowerCase(Locale.ROOT);
+            if(sub.equals("invite") && g.isPresent() && g.get().members().get(p.getUniqueId()).role()!=Role.MEMBER)
+                Bukkit.getOnlinePlayers().stream().filter(x->x.hasPermission(USE)&&service.find(x.getUniqueId()).isEmpty()).map(Player::getName).forEach(options::add);
+            if(Set.of("kick","promote","demote","transfer").contains(sub)&&g.isPresent())g.get().members().values().stream().filter(m->!m.id().equals(p.getUniqueId())).map(Member::name).forEach(options::add);
+            if(Set.of("accept","decline").contains(sub))service.invitations(p.getUniqueId()).stream().map(Guild::name).forEach(options::add);
+            if(Set.of("leave","disband").contains(sub))options.add("confirm");
+        } else if(a.length==3&&a[0].equalsIgnoreCase("transfer"))options.add("confirm");
+        String prefix=a[a.length-1].toLowerCase(Locale.ROOT);
+        return options.stream().filter(s->s.toLowerCase(Locale.ROOT).startsWith(prefix)).sorted().collect(Collectors.toList());
+    }
+}

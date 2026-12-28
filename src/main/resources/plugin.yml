@@ -1,0 +1,25 @@
+name: EloadoaGuilds
+version: 0.1.0
+main: dev.eloadoa.guilds.EloadoaGuilds
+api-version: '1.21.11'
+description: Private social guilds for Eloadoa SMP.
+author: Eloadoa Network
+commands:
+  guild:
+    description: Open the guild dashboard or manage a guild.
+    usage: /guild
+    permission: eloadoa.guilds.use
+  gc:
+    description: Send a message to your guild.
+    usage: /gc <message>
+    permission: eloadoa.guilds.use
+permissions:
+  eloadoa.guilds.use:
+    description: Access guild menus and commands.
+    default: true
+  eloadoa.guilds.chat:
+    description: Send private guild messages.
+    default: true
+  eloadoa.guilds.admin:
+    description: Moderate guild names, tags, descriptions and membership groups.
+    default: op

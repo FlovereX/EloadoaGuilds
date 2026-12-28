@@ -1,0 +1,5 @@
+# Eloadoa Guilds 0.1.0 - restart after changes.
+# Guild capacity is global for now; XP-based capacity comes in 0.2.
+max-members: 10
+max-guilds: 500
+invite-expiry-seconds: 600
