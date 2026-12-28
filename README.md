@@ -1,12 +1,12 @@
-# EloadoaGuilds 0.6.0
+# EloadoaGuilds 0.6.1
 
 For Eloadoa Paper 1.21.11 / Java 21.
 
-**Download:** [EloadoaGuilds-0.6.0.jar](dist/EloadoaGuilds-0.6.0.jar) (latest compiled version). Install on the Eloadoa backend only, not Velocity or Seven Crowns. Core features require no database or additional plugins. PlaceholderAPI and Skript are optional integrations.
+**Download:** [EloadoaGuilds-0.6.1.jar](dist/EloadoaGuilds-0.6.1.jar) (latest compiled version). Install on the Eloadoa backend only, not Velocity or Seven Crowns. Core features require no database or additional plugins. PlaceholderAPI and Skript are optional integrations.
 
 ## Install
 1. Schedule a restart, stop the Eloadoa Paper backend and back up its plugin data.
-2. Remove the old EloadoaGuilds JAR from plugins/ and upload EloadoaGuilds-0.6.0.jar. Keep plugins/EloadoaGuilds/ intact. Never run two versions together.
+2. Remove the old EloadoaGuilds JAR from plugins/ and upload EloadoaGuilds-0.6.1.jar. Keep plugins/EloadoaGuilds/ intact. Never run two versions together.
 3. Start Paper. Look for "EloadoaGuilds enabled: 0 guilds loaded." (or existing count).
 4. Verify /plugins and /guild on a regular, non-OP account.
 5. If the server already has a plugin claiming /guild or /gc, use /eloadoaguilds:guild or /eloadoaguilds:gc and resolve the conflict before launch.
@@ -35,6 +35,11 @@ For Eloadoa Paper 1.21.11 / Java 21.
 Guild starting capacity: 10 members by default, increases with guild level. Invites expire after 600 seconds, are held in memory, and do not survive a restart.
 Guilds are invite-only, with no claim or PvP overrides. Guild tags are visible in the dashboard and optionally in public chat and TAB. Progression, challenges, and achievement rewards are non-economic; no guild land claims, combat boosts, or money rewards are added.
 Guild chat uses a private command, not the global chat channel. It is not automatically governed by other chat mute or filtering plugins; staff can disable sending with the independent permission below. No Discord relay is included.
+
+## Member skins (0.6.1)
+- The member roster displays each member’s player head, including offline members. Names, roles, online status at menu open, XP and donations remain in the lore.
+- Online profiles use the authenticated skin; absent profiles resolve asynchronously by UUID, with a bounded in-memory cache and failed-lookup cooldown. Open menus refresh when skins arrive. If a skin cannot be fetched, the default head is shown. The contribution screen also uses your head.
+- No guild data or config migration is needed from 0.6.0.
 
 ## Progression (0.2.0)
 - Each eligible member earns 25 guild XP after five consecutive sampled active minutes by default. Each one-minute interval must include movement between blocks or an allowed block interaction, break or placement. This is an activity heuristic, not perfect bot detection.
@@ -115,6 +120,7 @@ Version 0.6.0 accepts schema 1 and 2, retaining prior guild IDs, members, roles,
 
 ## Verify on staging / non-OP accounts
 - Regular players can open /guild and create distinct guilds; duplicate names and multiple memberships are denied.
+- Open /guild members with a custom-skinned online member and another offline member; wait for their heads to resolve. Close the menu or switch screens during a lookup and check that the new screen is unaffected. Verify the contribution head in /guild progress.
 - Invite, accept/decline, verify role hierarchy, and confirm only members receive /gc.
 - Try shift-click, drag, number key, double-click in each GUI; no items should enter/leave the GUI.
 - Verify guild leader can promote/demote, transfer and kick, but members cannot.
@@ -130,5 +136,5 @@ Version 0.6.0 accepts schema 1 and 2, retaining prior guild IDs, members, roles,
 - With TAB and PlaceholderAPI installed, validate the placeholder and rank formatting on a tagged guild. Test public chat and /gc separately.
 
 ## Build
-Source requires a Java 21 JDK and Maven. Run mvn clean package. The test phase runs the standalone GuildServiceTest harness; artifact at target/EloadoaGuilds-0.6.0.jar. Paper API and PlaceholderAPI are provided dependencies, not bundled.
-The delivered artifact was compiled with ECJ against the Paper 1.21.11 API snapshot and PlaceholderAPI 2.11.6, targeting Java 21, and passed 255 standalone checks (61 service, 158 progression/migration, 36 challenge/cosmetic/Foreman checks). Maven build instructions are provided for future development. Live Paper startup, actual GUIs, and installed TAB/Skript hook behavior still require on-server verification.
+Source requires a Java 21 JDK and Maven. Run mvn clean package. The test phase runs the standalone GuildServiceTest harness; artifact at target/EloadoaGuilds-0.6.1.jar. Paper API and PlaceholderAPI are provided dependencies, not bundled.
+The delivered artifact was compiled with ECJ against the Paper 1.21.11 API snapshot and PlaceholderAPI 2.11.6, targeting Java 21, and passed 269 standalone checks (61 service, 158 progression/migration, 36 challenge/cosmetic/Foreman, 14 skin-cache checks). Maven build instructions are provided for future development. Live Paper startup, actual GUIs, and installed TAB/Skript hook behavior still require on-server verification.

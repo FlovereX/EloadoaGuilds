@@ -117,5 +117,6 @@ public class GuildServiceTest {
         System.out.println("PASS: "+checks+" guild service checks.");
         ProgressionTest.run();
         ExtrasTest.run();
+        HeadCacheTest.run();
     }
 }

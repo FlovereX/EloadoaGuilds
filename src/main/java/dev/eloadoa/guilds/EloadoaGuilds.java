@@ -30,6 +30,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private ActivePlayTracker activity;
     private boolean xpEnabled, chatTags;
     private ForemanHook foreman;
+    private MemberHeads memberHeads;
     private Runnable unregisterPlaceholders;
     private final DonationTracker donations=new DonationTracker();
     private int activeMinutes;
@@ -58,6 +59,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
             getServer().getPluginManager().disablePlugin(this); return;
         }
         saveConfig();
+        memberHeads=new MemberHeads(this,this::refreshMemberHeads);
         for (String name : List.of("guild","gc")) {
             PluginCommand c = Objects.requireNonNull(getCommand(name));
             c.setExecutor(this); c.setTabCompleter(this);
@@ -85,6 +87,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
         for (Player p : Bukkit.getOnlinePlayers()) if (p.getOpenInventory().getTopInventory().getHolder() instanceof Menu) p.closeInventory();
         if(unregisterPlaceholders!=null)unregisterPlaceholders.run();
         donations.clear();
+        if(memberHeads!=null)memberHeads.clear();
         lastChat.clear(); lastInvite.clear(); lastMutation.clear(); if(activity!=null)activity.clear();
     }
     private static Component c(String s, TextColor color) { return Component.text(s,color).decoration(TextDecoration.ITALIC,false); }
@@ -194,10 +197,11 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         resetTracking(e.getPlayer().getUniqueId());
+        if(service.find(e.getPlayer().getUniqueId()).isPresent()){memberHeads.remember(e.getPlayer());refreshMemberHeads(e.getPlayer().getUniqueId());}
         try { service.refreshName(e.getPlayer().getUniqueId(),e.getPlayer().getName()); }
         catch (Denied ex) { error(e.getPlayer(),ex.getMessage()); }
     }
-    @EventHandler public void onQuit(PlayerQuitEvent e) { lastChat.remove(e.getPlayer().getUniqueId()); lastInvite.remove(e.getPlayer().getUniqueId()); lastMutation.remove(e.getPlayer().getUniqueId()); resetTracking(e.getPlayer().getUniqueId()); }
+    @EventHandler public void onQuit(PlayerQuitEvent e) { if(service.find(e.getPlayer().getUniqueId()).isPresent())memberHeads.remember(e.getPlayer()); lastChat.remove(e.getPlayer().getUniqueId()); lastInvite.remove(e.getPlayer().getUniqueId()); lastMutation.remove(e.getPlayer().getUniqueId()); resetTracking(e.getPlayer().getUniqueId()); }
     @Override public boolean onCommand(CommandSender sender, Command command, String used, String[] args) {
         if(command.getName().equalsIgnoreCase("guild") && args.length>0 && args[0].equalsIgnoreCase("admin")) {
             if(!sender.hasPermission(ADMIN)){sender.sendMessage(prefix().append(c("Guild moderation permission required.",NamedTextColor.RED)));return true;}
@@ -353,6 +357,8 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private static final class Menu implements InventoryHolder {
         private Inventory inventory;
         private final UUID viewer;
+        private UUID headGuild;
+        private final Map<Integer,UUID> headMembers=new HashMap<>();
         private final Map<Integer,Consumer<Player>> left=new HashMap<>(),right=new HashMap<>();
         Menu(UUID viewer){this.viewer=viewer;}
         @Override public Inventory getInventory(){return inventory;}
@@ -371,6 +377,28 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     }
     private static void put(Menu m,int slot,Material mat,String title,TextColor color,Consumer<Player> action,String... lore) {
         m.inventory.setItem(slot,item(mat,title,color,lore)); if(action!=null)m.left.put(slot,action);
+    }
+    private void putMemberHead(Menu m,int slot,UUID guild,UUID member,String title,TextColor color,String... lore){
+        ItemStack head=item(Material.PLAYER_HEAD,title,color,lore);
+        MemberHeads.apply(head,memberHeads.get(member));
+        m.headGuild=guild;m.headMembers.put(slot,member);m.inventory.setItem(slot,head);
+    }
+    private void refreshMemberHeads(UUID member){
+        var profile=memberHeads.cached(member);
+        if(profile==null)return;
+        for(Player viewer:Bukkit.getOnlinePlayers()){
+            if(!(viewer.getOpenInventory().getTopInventory().getHolder() instanceof Menu m)
+                ||m.headGuild==null||!m.headMembers.containsValue(member)
+                ||!viewer.getUniqueId().equals(m.viewer)||!viewer.hasPermission(USE))continue;
+            Guild current=service.find(viewer.getUniqueId()).orElse(null);
+            if(current==null||!current.id().equals(m.headGuild)||!current.members().containsKey(member))continue;
+            m.headMembers.forEach((slot,id)->{
+                if(!member.equals(id))return;
+                ItemStack head=m.inventory.getItem(slot);
+                if(head==null||head.getType()!=Material.PLAYER_HEAD)return;
+                MemberHeads.apply(head,profile);m.inventory.setItem(slot,head);
+            });
+        }
     }
     private static void border(Menu m) {
         for(int i=0;i<m.inventory.getSize();i++) if(i<9 || i>=m.inventory.getSize()-9 || i%9==0 || i%9==8)
@@ -411,7 +439,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
             if(i>=45)break;
             boolean online=Bukkit.getPlayer(member.id())!=null;
             TextColor color=member.role()==Role.LEADER?GOLD:member.role()==Role.OFFICER?PURPLE:NamedTextColor.WHITE;
-            put(m,i++,online?Material.PLAYER_HEAD:Material.SKELETON_SKULL,member.name(),color,null,roleName(member.role()),online?"Online":"Offline",member.xp()+" XP contributed",member.donations()+" Foreman materials");
+            putMemberHead(m,i++,g.id(),member.id(),member.name(),color,roleName(member.role()),online?"Online":"Offline",member.xp()+" XP contributed",member.donations()+" Foreman materials");
         }
         put(m,45,Material.ARROW,"Back",GOLD,this::mainMenu);
         if(g.members().get(p.getUniqueId()).role()!=Role.MEMBER)put(m,49,Material.PAPER,"Invite player",NamedTextColor.GREEN,v->prompt(v,"Type /guild invite <online player>."));
@@ -495,7 +523,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private void progressMenu(Player p){
         Guild g=service.requireGuild(p.getUniqueId());Menu m=menu(p,"PROGRESSION",45);border(m);
         putProgress(m,13,g,null);
-        put(m,20,Material.PLAYER_HEAD,"Your contribution",GOLD,null,g.members().get(p.getUniqueId()).xp()+" XP in this membership",
+        putMemberHead(m,20,g.id(),p.getUniqueId(),"Your contribution",GOLD,g.members().get(p.getUniqueId()).xp()+" XP in this membership",
             service.earnedToday(p.getUniqueId())+" / "+service.dailyCap()+" XP earned today","Daily limit resets at midnight Eastern.");
         put(m,22,Material.SHIELD,"Guild capacity",PURPLE,null,g.members().size()+"/"+service.capacity(g)+" members","Capacity increases at levels 10, 20 and 30.");
         put(m,24,Material.CLOCK,"Earn guild XP",NamedTextColor.GREEN,null,

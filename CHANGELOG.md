@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+- Show actual member skins in the roster for online and offline players, plus the personal contribution head.
+- Resolve missing textures asynchronously by UUID, with limited caching, retries and safe live menu updates. Default heads remain if a skin is unavailable.
+- No persistence or permission changes.
+
 ## 0.6.0
 - Added persistent daily/weekly cooperative guild challenges with Eastern resets, cross-guild credit caps and lifetime completion achievements.
 - Added level-15 tag colors, level-25 guild emblems and automatic level-50 prestige.
