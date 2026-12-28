@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/dist/$ASSET?ref=$RELEASE_COMMIT" > "$ASSET"
+          gh api "repos/$GH_REPO/git/blobs/7884ab8cd5f10eed3cefe87e8ad8c6276f867da5" --jq .content | base64 --decode > "$ASSET"
           printf '%s  %s\n' d94218f871479195b52c85bc364d354e06559db0c8fe918dec2629a60de14cf2 "$ASSET" > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Publish release
