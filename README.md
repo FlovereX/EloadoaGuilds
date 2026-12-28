@@ -1,5 +1,4 @@
 # EloadoaGuilds 0.1.0
-Checkpoint 13A — Guilds foundation
 
 For Eloadoa Paper 1.21.11 / Java 21.
 
