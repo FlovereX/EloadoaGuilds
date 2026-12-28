@@ -9,20 +9,22 @@ import java.util.regex.Pattern;
 
 final class GuildService {
     enum Role { LEADER, OFFICER, MEMBER }
-    record Member(UUID id, String name, Role role, long xp) {
-        Member(UUID id,String name,Role role){this(id,name,role,0);}
-        Member withRole(Role role){return new Member(id,name,role,xp);}
-        Member withName(String name){return new Member(id,name,role,xp);}
-        Member withXp(long xp){return new Member(id,name,role,xp);}
+    record Member(UUID id, String name, Role role, long xp, long donations) {
+        Member(UUID id,String name,Role role){this(id,name,role,0,0);}
+        Member withRole(Role role){return new Member(id,name,role,xp,donations);}
+        Member withName(String name){return new Member(id,name,role,xp,donations);}
+        Member withXp(long xp){return new Member(id,name,role,xp,donations);}
+        Member withDonation(long amount){return new Member(id,name,role,xp,Math.addExact(donations,amount));}
     }
-    record Guild(UUID id, String name, String tag, String description, long created, Map<UUID, Member> members, long xp) {
-        Guild(UUID id,String name,String tag,String description,long created,Map<UUID,Member> members){this(id,name,tag,description,created,members,0);}
+    record Guild(UUID id, String name, String tag, String description, long created, Map<UUID, Member> members, long xp, GuildExtras extras) {
+        
         Guild { members = Collections.unmodifiableMap(new LinkedHashMap<>(members)); }
-        Guild withMembers(Map<UUID, Member> updated) { return new Guild(id, name, tag, description, created, updated,xp); }
+        Guild withExtras(GuildExtras e){return new Guild(id,name,tag,description,created,members,xp,e);}
+        Guild withMembers(Map<UUID, Member> updated) { return new Guild(id, name, tag, description, created, updated,xp,extras); }
     }
     record Invite(UUID guild, UUID player, long expires) {}
     record Award(UUID player, UUID guild, int xp, int oldLevel, int newLevel) {}
-    private record Loaded(Map<UUID,Guild> guilds, LocalDate day, Map<UUID,Integer> daily) {}
+    private record Loaded(Map<UUID,Guild> guilds, LocalDate day, Map<UUID,Integer> daily, Map<UUID,Integer> credits) {}
     private static final ZoneId XP_ZONE=ZoneId.of("America/New_York");
     static final class Denied extends RuntimeException { private static final long serialVersionUID = 1L; Denied(String message) { super(message); } }
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 _-]{2,23}");
@@ -33,9 +35,9 @@ final class GuildService {
     private final Clock clock;
     private final Consumer<IOException> onSaveError;
     private Map<UUID, Guild> guilds;
-    private Map<UUID,UUID> membership;
+    private volatile Map<UUID,Guild> membership=Map.of();
     private LocalDate dailyDate;
-    private Map<UUID,Integer> daily;
+    private Map<UUID,Integer> daily, credits;
     private final int awardXp,dailyCap;
     private final Map<UUID, Map<UUID, Invite>> invites = new HashMap<>();
     GuildService(Path file, int maxMembers, int maxGuilds, int inviteSeconds, Clock clock, Consumer<IOException> onSaveError) throws IOException {
@@ -47,7 +49,7 @@ final class GuildService {
         this.file = file; this.maxMembers = maxMembers; this.maxGuilds = maxGuilds;
         this.inviteSeconds = inviteSeconds; this.clock = clock; this.onSaveError = onSaveError;
         Loaded loaded=load();
-        this.guilds=loaded.guilds();this.dailyDate=loaded.day();this.daily=loaded.daily();
+        this.guilds=loaded.guilds();this.dailyDate=loaded.day();this.daily=loaded.daily();this.credits=loaded.credits();
         rebuildMembership();
     }
     private static void require(boolean ok, String message) { if (!ok) throw new Denied(message); }
@@ -58,16 +60,16 @@ final class GuildService {
     LocalDate today(){return clock.instant().atZone(XP_ZONE).toLocalDate();}
     int earnedToday(UUID player){return dailyDate.equals(today())?daily.getOrDefault(player,0):0;}
     private void rebuildMembership(){
-        Map<UUID,UUID> index=new HashMap<>();
-        guilds.values().forEach(g->g.members().keySet().forEach(p->index.put(p,g.id())));
-        membership=index;
+        Map<UUID,Guild> index=new HashMap<>();
+        guilds.values().forEach(g->g.members().keySet().forEach(p->index.put(p,g)));
+        membership=Map.copyOf(index);
     }
     List<Guild> leaderboard(){
         return guilds.values().stream().sorted(Comparator.comparingLong(Guild::xp).reversed()
             .thenComparing(Guild::name,String.CASE_INSENSITIVE_ORDER).thenComparing(Guild::id)).toList();
     }
     Collection<Guild> all() { return List.copyOf(guilds.values()); }
-    Optional<Guild> find(UUID player) { return Optional.ofNullable(membership.get(player)).map(guilds::get); }
+    Optional<Guild> find(UUID player) { return Optional.ofNullable(membership.get(player)); }
     Guild requireGuild(UUID player) { return find(player).orElseThrow(() -> new Denied("You are not in a guild.")); }
     Guild lookup(String name) { return guilds.values().stream().filter(g -> g.name().equalsIgnoreCase(name.strip().replaceAll(" +"," "))).findFirst().orElseThrow(() -> new Denied("Guild not found.")); }
     static Member byName(Guild g, String name) {
@@ -77,33 +79,49 @@ final class GuildService {
     private static void officer(Guild g, UUID actor) { require(role(g, actor) != Role.MEMBER, "Only guild leaders and officers can do that."); }
     private static void leader(Guild g, UUID actor) { require(role(g, actor) == Role.LEADER, "Only the guild leader can do that."); }
     private void commit(Map<UUID, Guild> candidate) {
-        LocalDate now=today();commit(candidate,now,dailyDate.equals(now)?daily:Map.of());
+        LocalDate now=today();commit(candidate,now,dailyDate.equals(now)?daily:Map.of(),dailyDate.equals(now)?credits:Map.of());
     }
-    private void commit(Map<UUID,Guild> candidate,LocalDate day,Map<UUID,Integer> ledger){
-        try { save(candidate,day,ledger); }
+    private void commit(Map<UUID,Guild> candidate,LocalDate day,Map<UUID,Integer> ledger,Map<UUID,Integer> activityLedger){
+        try { save(candidate,day,ledger,activityLedger); }
         catch (IOException e) { onSaveError.accept(e); throw new Denied("Could not save guild data. No changes were made. Contact staff."); }
-        guilds=candidate; dailyDate=day; daily=new HashMap<>(ledger);rebuildMembership();
+        guilds=candidate; dailyDate=day; daily=new HashMap<>(ledger);credits=new HashMap<>(activityLedger);rebuildMembership();
     }
+    int activityCap(){return Math.max(1,(dailyCap+awardXp-1)/awardXp);}
+    int creditsToday(UUID player){return dailyDate.equals(today())?credits.getOrDefault(player,0):0;}
+    GuildExtras challenges(Guild g){return g.extras().normalized(today());}
+    record Completion(UUID guild,boolean daily,boolean weekly){}
+    record ActivityResult(List<Award> awards,List<Completion> completions){}
     // A single atomic save for each scheduler batch, including the cross-guild daily ledger.
-    List<Award> awardActiveBatch(Map<UUID,UUID> eligible){
+    List<Award> awardActiveBatch(Map<UUID,UUID> eligible){return recordActivity(eligible).awards();}
+    ActivityResult recordActivity(Map<UUID,UUID> eligible){
         var next=new LinkedHashMap<>(guilds);LocalDate date=today();
         var ledger=new HashMap<UUID,Integer>(dailyDate.equals(date)?daily:Map.of());
         var awards=new ArrayList<Award>();
+        var completions=new ArrayList<Completion>();
+        var activityLedger=new HashMap<UUID,Integer>(dailyDate.equals(date)?credits:Map.of());
+        boolean changed=false;
         for(var entry:eligible.entrySet()){
             UUID player=entry.getKey();Guild g=next.get(entry.getValue());
             if(g==null||!g.members().containsKey(player))continue;
+            if(activityLedger.getOrDefault(player,0)<activityCap()){
+                var old=g.extras();var updated=old.activity(date);
+                boolean dailyWin=updated.dailyWins()>old.dailyWins(),weeklyWin=updated.weeklyWins()>old.weeklyWins();
+                if(dailyWin||weeklyWin)completions.add(new Completion(g.id(),dailyWin,weeklyWin));
+                g=g.withExtras(updated);next.put(g.id(),g);
+                activityLedger.merge(player,1,Integer::sum);changed=true;
+            }
             long remaining=GuildProgression.maxXp()-g.xp();
             int amount=(int)Math.min(remaining,Math.min(awardXp,Math.max(0,dailyCap-ledger.getOrDefault(player,0))));
             if(amount<=0)continue;
             Member m=g.members().get(player);var members=new LinkedHashMap<>(g.members());
             members.put(player,m.withXp(m.xp()+amount));
             long newXp=g.xp()+amount;
-            next.put(g.id(),new Guild(g.id(),g.name(),g.tag(),g.description(),g.created(),members,newXp));
+            next.put(g.id(),new Guild(g.id(),g.name(),g.tag(),g.description(),g.created(),members,newXp,g.extras()));
             ledger.merge(player,amount,Integer::sum);
             awards.add(new Award(player,g.id(),amount,GuildProgression.level(g.xp()),GuildProgression.level(newXp)));
         }
-        if(!awards.isEmpty())commit(next,date,ledger);
-        return List.copyOf(awards);
+        if(changed||!awards.isEmpty())commit(next,date,ledger,activityLedger);
+        return new ActivityResult(List.copyOf(awards),List.copyOf(completions));
     }
     private void replace(Guild g) {
         var next = new LinkedHashMap<>(guilds); next.put(g.id(), g); commit(next);
@@ -118,7 +136,7 @@ final class GuildService {
         require(guilds.size() < maxGuilds, "The server guild limit has been reached.");
         String n = validName(name);
         require(guilds.values().stream().noneMatch(g -> g.name().equalsIgnoreCase(n)), "That guild name is already taken.");
-        Guild g = new Guild(UUID.randomUUID(), n, "", "", clock.millis(), Map.of(actor, new Member(actor, username, Role.LEADER)));
+        Guild g = new Guild(UUID.randomUUID(), n, "", "", clock.millis(), Map.of(actor, new Member(actor, username, Role.LEADER)),0,GuildExtras.initial(today()));
         replace(g); invites.remove(actor); return g;
     }
     Guild tag(UUID actor, String input) {
@@ -130,13 +148,29 @@ final class GuildService {
         // Existing v0.1 tags remain visible; new tag changes unlock at level 5.
         require(tag.isEmpty()||tag.equals(g.tag())||GuildProgression.level(g.xp())>=5,"Guild tags unlock at level 5.");
         require(tag.isEmpty() || guilds.values().stream().noneMatch(o -> !o.id().equals(g.id()) && o.tag().equalsIgnoreCase(tag)), "That guild tag is already taken.");
-        Guild changed = new Guild(g.id(),g.name(),tag,g.description(),g.created(),g.members(),g.xp()); replace(changed); return changed;
+        Guild changed = new Guild(g.id(),g.name(),tag,g.description(),g.created(),g.members(),g.xp(),g.extras()); replace(changed); return changed;
     }
     Guild description(UUID actor, String text) {
         Guild g = requireGuild(actor); leader(g, actor);
         String d = text.strip();
         require(d.length() <= 100 && d.codePoints().noneMatch(Character::isISOControl), "Descriptions must be at most 100 characters.");
-        Guild changed = new Guild(g.id(),g.name(),g.tag(),d,g.created(),g.members(),g.xp()); replace(changed); return changed;
+        Guild changed = new Guild(g.id(),g.name(),g.tag(),d,g.created(),g.members(),g.xp(),g.extras()); replace(changed); return changed;
+    }
+    Guild color(UUID actor,GuildExtras.TagColor value){
+        Guild g=requireGuild(actor);leader(g,actor);
+        require(GuildProgression.level(g.xp())>=GuildExtras.COLOR_LEVEL,"Tag colors unlock at level 15.");
+        Guild changed=g.withExtras(g.extras().withColor(value));replace(changed);return changed;
+    }
+    Guild emblem(UUID actor,GuildExtras.Emblem value){
+        Guild g=requireGuild(actor);leader(g,actor);
+        require(GuildProgression.level(g.xp())>=GuildExtras.EMBLEM_LEVEL,"Emblems unlock at level 25.");
+        Guild changed=g.withExtras(g.extras().withEmblem(value));replace(changed);return changed;
+    }
+    boolean donate(UUID actor,UUID expectedGuild,long amount){
+        Guild g=find(actor).orElse(null);
+        if(g==null||!g.id().equals(expectedGuild)||amount<=0)return false;
+        var members=new LinkedHashMap<>(g.members());members.put(actor,members.get(actor).withDonation(amount));
+        replace(g.withMembers(members).withExtras(g.extras().donation(amount)));return true;
     }
     private void prune() {
         long now = clock.millis();
@@ -209,11 +243,11 @@ final class GuildService {
     Guild adminRename(UUID id, String name) {
         Guild g = byId(id); String n = validName(name);
         require(guilds.values().stream().noneMatch(o -> !o.id().equals(id) && o.name().equalsIgnoreCase(n)), "That guild name is already taken.");
-        Guild changed = new Guild(id,n,g.tag(),g.description(),g.created(),g.members(),g.xp()); replace(changed); return changed;
+        Guild changed = new Guild(id,n,g.tag(),g.description(),g.created(),g.members(),g.xp(),g.extras()); replace(changed); return changed;
     }
     Guild adminClear(UUID id, boolean tag) {
         Guild g = byId(id);
-        Guild changed = new Guild(id,g.name(),tag?"":g.tag(),tag?g.description():"",g.created(),g.members(),g.xp()); replace(changed); return changed;
+        Guild changed = new Guild(id,g.name(),tag?"":g.tag(),tag?g.description():"",g.created(),g.members(),g.xp(),g.extras()); replace(changed); return changed;
     }
     void adminDisband(UUID id) {
         byId(id); var next = new LinkedHashMap<>(guilds); next.remove(id); commit(next); prune();
@@ -228,14 +262,14 @@ final class GuildService {
         });
     }
     private Loaded load() throws IOException {
-        if (Files.notExists(file)) return new Loaded(new LinkedHashMap<>(),today(),new HashMap<>());
+        if (Files.notExists(file)) return new Loaded(new LinkedHashMap<>(),today(),new HashMap<>(),new HashMap<>());
         var p = new Properties();
         try (InputStream in = Files.newInputStream(file)) { p.load(in); }
         catch (IllegalArgumentException e) { throw new IOException("Invalid guild file",e); }
         try {
             String schema=p.getProperty("schema");
-            if(!"1".equals(schema)&&!"2".equals(schema))throw new IllegalArgumentException("Unknown guild schema");
-            boolean v2="2".equals(schema);
+            if(!"1".equals(schema)&&!"2".equals(schema)&&!"3".equals(schema))throw new IllegalArgumentException("Unknown guild schema");
+            boolean v3="3".equals(schema),v2=v3||"2".equals(schema);
             LocalDate day=v2?LocalDate.parse(Objects.requireNonNull(p.getProperty("daily.date"))):today();
             Map<UUID,Integer> ledger=new HashMap<>();
             if(v2)for(String raw:Objects.requireNonNull(p.getProperty("daily.players")).split(",")){
@@ -244,6 +278,14 @@ final class GuildService {
                 int amount=Integer.parseInt(Objects.requireNonNull(p.getProperty("daily."+player)));
                 if(amount<1||ledger.put(player,amount)!=null)throw new IllegalArgumentException("Invalid daily XP");
             }
+            Map<UUID,Integer> activityLedger=new HashMap<>();
+            if(v3)for(String raw:Objects.requireNonNull(p.getProperty("activity.players")).split(",")){
+                if(raw.isEmpty())continue;
+                UUID player=UUID.fromString(raw);int amount=Integer.parseInt(p.getProperty("activity."+player));
+                if(amount<1||activityLedger.put(player,amount)!=null)throw new IllegalArgumentException("Invalid activity ledger");
+            }
+            // Migration: pre-update XP cannot be re-used to farm extra challenge credits that day.
+            if(!v3)ledger.forEach((id,amount)->activityLedger.put(id,Math.max(1,(amount+awardXp-1)/awardXp)));
             var result = new LinkedHashMap<UUID,Guild>();
             Set<UUID> players = new HashSet<>(); Set<String> names = new HashSet<>(), tags = new HashSet<>();
             for (String raw : Objects.requireNonNull(p.getProperty("guilds")).split(",")) {
@@ -255,7 +297,8 @@ final class GuildService {
                 long created = Long.parseLong(p.getProperty(k+"created"));
                 long xp=v2?Long.parseLong(Objects.requireNonNull(p.getProperty(k+"xp"))):0;
                 if(xp<0||xp>GuildProgression.maxXp())throw new IllegalArgumentException("Invalid guild XP");
-                long sum=0;
+                GuildExtras extras=v3?GuildExtras.load(p,k+"extra."):GuildExtras.initial(today());
+                long sum=0,donationSum=0;
                 var members = new LinkedHashMap<UUID,Member>();
                 for (String member : Objects.requireNonNull(p.getProperty(k+"members")).split(",")) {
                     if (member.isEmpty()) continue;
@@ -265,27 +308,34 @@ final class GuildService {
                     long earned=v2?Long.parseLong(Objects.requireNonNull(p.getProperty(prefix+"xp"))):0;
                     if(earned<0||earned>xp)throw new IllegalArgumentException("Invalid contributed XP");
                     sum+=earned;if(sum>xp)throw new IllegalArgumentException("Member contribution exceeds guild XP");
-                    members.put(mid,new Member(mid,username,Role.valueOf(p.getProperty(prefix+"role")),earned));
+                    long donated=v3?Long.parseLong(p.getProperty(prefix+"donations")):0;
+                    if(donated<0||donated>extras.donations())throw new IllegalArgumentException("Invalid donation amount");
+                    donationSum=Math.addExact(donationSum,donated);
+                    if(donationSum>extras.donations())throw new IllegalArgumentException("Member donations exceed guild total");
+                    members.put(mid,new Member(mid,username,Role.valueOf(p.getProperty(prefix+"role")),earned,donated));
                 }
                 if (members.size()>40 || members.values().stream().filter(m -> m.role()==Role.LEADER).count()!=1) throw new IllegalArgumentException("Guild must have one leader");
-                if (result.put(id,new Guild(id,name,tag,description,created,members,xp)) != null) throw new IllegalArgumentException("Duplicate guild UUID");
+                if (result.put(id,new Guild(id,name,tag,description,created,members,xp,extras)) != null) throw new IllegalArgumentException("Duplicate guild UUID");
             }
-            return new Loaded(result,day,ledger);
+            return new Loaded(result,day,ledger,activityLedger);
         } catch (RuntimeException e) { throw new IOException("Guild data is invalid; refusing to replace it.",e); }
     }
-    private void save(Map<UUID,Guild> data,LocalDate day,Map<UUID,Integer> ledger) throws IOException {
-        var p = new Properties(); p.setProperty("schema","2");
+    private void save(Map<UUID,Guild> data,LocalDate day,Map<UUID,Integer> ledger,Map<UUID,Integer> activityLedger) throws IOException {
+        var p = new Properties(); p.setProperty("schema","3");
         p.setProperty("daily.date",day.toString());
         p.setProperty("daily.players",String.join(",",ledger.keySet().stream().map(UUID::toString).toList()));
         for(var entry:ledger.entrySet())p.setProperty("daily."+entry.getKey(),entry.getValue().toString());
+        p.setProperty("activity.players",String.join(",",activityLedger.keySet().stream().map(UUID::toString).toList()));
+        for(var entry:activityLedger.entrySet())p.setProperty("activity."+entry.getKey(),entry.getValue().toString());
         p.setProperty("guilds",String.join(",",data.keySet().stream().map(UUID::toString).toList()));
         for (Guild g : data.values()) {
             String k = "guild."+g.id()+".";
             p.setProperty(k+"name",g.name()); p.setProperty(k+"tag",g.tag()); p.setProperty(k+"description",g.description());
             p.setProperty(k+"created",Long.toString(g.created()));p.setProperty(k+"xp",Long.toString(g.xp()));
+            g.extras().save(p,k+"extra.");
             p.setProperty(k+"members",String.join(",",g.members().keySet().stream().map(UUID::toString).toList()));
             for (Member m : g.members().values()) {
-                p.setProperty(k+"member."+m.id()+".name",m.name()); p.setProperty(k+"member."+m.id()+".role",m.role().name());p.setProperty(k+"member."+m.id()+".xp",Long.toString(m.xp()));
+                p.setProperty(k+"member."+m.id()+".name",m.name()); p.setProperty(k+"member."+m.id()+".role",m.role().name());p.setProperty(k+"member."+m.id()+".xp",Long.toString(m.xp()));p.setProperty(k+"member."+m.id()+".donations",Long.toString(m.donations()));
             }
         }
         Path dir = file.toAbsolutePath().getParent(); Files.createDirectories(dir);

@@ -1,4 +1,4 @@
-# Eloadoa Guilds 0.2.0 - restart after changes.
+# Eloadoa Guilds 0.6.0 - restart after changes.
 # Starting capacity. Levels 10/20/30 add 10 slots each up to 40.
 max-members: 10
 max-guilds: 500
@@ -15,3 +15,11 @@ progression:
   xp-per-award: 25
   # Across every guild per player; midnight America/New_York.
   daily-xp-cap: 600
+
+# Paper public chat: decorates the display name without replacing the renderer.
+# If your chat formatter adds the PAPI tag itself, disable this to avoid duplication.
+chat:
+  append-guild-tag: true
+# Read-only integration with Eloadoa's existing Skript Foreman /donate command.
+foreman:
+  enabled: true

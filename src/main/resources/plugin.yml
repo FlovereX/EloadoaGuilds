@@ -1,9 +1,10 @@
 name: EloadoaGuilds
-version: 0.2.0
+version: 0.6.0
 main: dev.eloadoa.guilds.EloadoaGuilds
 api-version: '1.21.11'
 description: Private social guilds for Eloadoa SMP.
 author: Eloadoa Network
+softdepend: [PlaceholderAPI, Skript]
 commands:
   guild:
     description: Open the guild dashboard or manage a guild.

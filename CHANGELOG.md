@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+- Added persistent daily/weekly cooperative guild challenges with Eastern resets, cross-guild credit caps and lifetime completion achievements.
+- Added level-15 tag colors, level-25 guild emblems and automatic level-50 prestige.
+- Added optional PlaceholderAPI expansion and Paper public chat tag renderer integration.
+- Added read-only Eloadoa Foreman /donate verification and contribution milestones. No project phase or economy changes.
+- Added schema 3 migration preserving schema 1/2 data; backup before updating.
+- Compiled for Java 21 and passed 255 standalone checks. Live Paper/TAB/Skript testing remains pending.
+
 ## 0.2.0
 - Added 50 guild levels, active survival XP, persistent per-player daily XP cap in Eastern time, member XP contributions and paginated guild rankings.
 - Added an experience progress bar, guild milestones, capacity unlocks, and level-5 custom tag unlock. Existing tags remain in place.

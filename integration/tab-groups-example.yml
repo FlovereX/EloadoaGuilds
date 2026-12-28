@@ -1,0 +1,9 @@
+# Merge only these two suffix settings into the existing _DEFAULT_ in plugins/TAB/groups.yml.
+# Do not replace the full file or alter LuckPerms rank formatting.
+# Requires EloadoaGuilds and PlaceholderAPI on the Eloadoa Paper backend.
+_DEFAULT_:
+  tabprefix: "%luckperms-prefix%"
+  tagprefix: "%luckperms-prefix%"
+  customtabname: "%player%"
+  tabsuffix: "%luckperms-suffix% %eloadoaguilds_tag_colored%"
+  tagsuffix: "%luckperms-suffix% %eloadoaguilds_tag_colored%"

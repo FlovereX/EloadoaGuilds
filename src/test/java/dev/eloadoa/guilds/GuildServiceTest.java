@@ -116,5 +116,6 @@ public class GuildServiceTest {
         yes(new GuildService(file,3,2,60,clock,x->{}).all().isEmpty(),"staff deletion persists");
         System.out.println("PASS: "+checks+" guild service checks.");
         ProgressionTest.run();
+        ExtrasTest.run();
     }
 }
