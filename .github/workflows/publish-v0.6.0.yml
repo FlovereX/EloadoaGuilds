@@ -1,0 +1,54 @@
+name: Publish v0.6.0
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-v0.6.0.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-v0.6.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_COMMIT: e2e8be0821295227702357187d3e3bb7b7c2d74c
+      TAG: v0.6.0
+      ASSET: EloadoaGuilds-0.6.0.jar
+    steps:
+      - name: Download and verify the existing compiled artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/dist/$ASSET?ref=$RELEASE_COMMIT" > "$ASSET"
+          printf '%s  %s\n' d94218f871479195b52c85bc364d354e06559db0c8fe918dec2629a60de14cf2 "$ASSET" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > RELEASE_NOTES.md <<'NOTES'
+          ## EloadoaGuilds 0.6.0
+
+          - Cooperative daily and weekly guild challenges with persistent achievements.
+          - Colored tags at level 15, custom GUI emblems at level 25, and prestige at level 50.
+          - Optional PlaceholderAPI/TAB and Paper public chat tag integration.
+          - Read-only Community Foreman donation tracking and contribution milestones.
+          - Schema 3 upgrade preserves existing schema 1/2 guild data and XP.
+
+          ### Installation
+          For Paper 1.21.11 and Java 21. Stop Eloadoa, back up plugins/EloadoaGuilds/, remove the previous plugin JAR, install the attached JAR, and restart. Keep the guild data folder intact. Install on Eloadoa only, not the Velocity proxy or Seven Crowns.
+
+          ### Verification
+          Java 21 compilation and 255 standalone checks passed. Live Paper startup, GUI, TAB, and Skript integration verification are still pending. No extra economy or combat rewards are included.
+          NOTES
+          gh release create "$TAG" "$ASSET" SHA256SUMS --target "$RELEASE_COMMIT" --title "EloadoaGuilds v0.6.0" --notes-file RELEASE_NOTES.md
