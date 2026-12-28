@@ -29,7 +29,11 @@ final class GuildService {
     static final class Denied extends RuntimeException { private static final long serialVersionUID = 1L; Denied(String message) { super(message); } }
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 _-]{2,23}");
     private static final Pattern TAG = Pattern.compile("[A-Z0-9]{2,6}");
-    private static final Pattern USER = Pattern.compile("[A-Za-z0-9_]{1,16}");
+    // Match default Floodgate names while keeping the original Java namespace.
+    // UUIDs, not these labels, identify every stored guild member.
+    private static final Pattern USER = Pattern.compile("[A-Za-z0-9_]{1,16}|\\.[\\p{L}\\p{M}\\p{N}_]+(?:#[0-9]{1,14})?");
+    private static boolean validUsername(String name){return name!=null&&name.length()<=33&&USER.matcher(name).matches();}
+    private static void requireUsername(String name){require(validUsername(name),"Unsupported player name. Contact staff.");}
     private final Path file;
     private final int maxMembers, maxGuilds, inviteSeconds;
     private final Clock clock;
@@ -73,7 +77,10 @@ final class GuildService {
     Guild requireGuild(UUID player) { return find(player).orElseThrow(() -> new Denied("You are not in a guild.")); }
     Guild lookup(String name) { return guilds.values().stream().filter(g -> g.name().equalsIgnoreCase(name.strip().replaceAll(" +"," "))).findFirst().orElseThrow(() -> new Denied("Guild not found.")); }
     static Member byName(Guild g, String name) {
-        return g.members().values().stream().filter(m -> m.name().equalsIgnoreCase(name)).findFirst().orElseThrow(() -> new Denied("That player is not in your guild."));
+        var matches=g.members().values().stream().filter(m -> m.name().equalsIgnoreCase(name)||m.id().toString().equalsIgnoreCase(name)).limit(2).toList();
+        require(!matches.isEmpty(),"That player is not in your guild.");
+        require(matches.size()==1,"That name is ambiguous. Use the member UUID.");
+        return matches.getFirst();
     }
     private static Role role(Guild g, UUID actor) { return g.members().get(actor).role(); }
     private static void officer(Guild g, UUID actor) { require(role(g, actor) != Role.MEMBER, "Only guild leaders and officers can do that."); }
@@ -132,6 +139,7 @@ final class GuildService {
         return n;
     }
     Guild create(UUID actor, String username, String name) {
+        requireUsername(username);
         require(find(actor).isEmpty(), "Leave your current guild first.");
         require(guilds.size() < maxGuilds, "The server guild limit has been reached.");
         String n = validName(name);
@@ -195,6 +203,7 @@ final class GuildService {
         return invites.getOrDefault(target, Map.of()).values().stream().map(i -> guilds.get(i.guild())).sorted(Comparator.comparing(Guild::name)).toList();
     }
     Guild accept(UUID target, String username, UUID guildId) {
+        requireUsername(username);
         prune();
         require(find(target).isEmpty(), "Leave your current guild first.");
         require(invites.getOrDefault(target, Map.of()).containsKey(guildId), "You do not have an active invitation from that guild.");
@@ -254,6 +263,7 @@ final class GuildService {
     }
     void refreshName(UUID id, String username) {
         find(id).ifPresent(g -> {
+            requireUsername(username);
             Member m = g.members().get(id);
             if (!m.name().equals(username)) {
                 var updated = new LinkedHashMap<>(g.members());
@@ -304,7 +314,7 @@ final class GuildService {
                     if (member.isEmpty()) continue;
                     UUID mid = UUID.fromString(member); String prefix = k+"member."+mid+".";
                     String username = Objects.requireNonNull(p.getProperty(prefix+"name"));
-                    if (!players.add(mid) || !USER.matcher(username).matches()) throw new IllegalArgumentException("Duplicate or invalid member");
+                    if (!players.add(mid) || !validUsername(username)) throw new IllegalArgumentException("Duplicate or invalid member");
                     long earned=v2?Long.parseLong(Objects.requireNonNull(p.getProperty(prefix+"xp"))):0;
                     if(earned<0||earned>xp)throw new IllegalArgumentException("Invalid contributed XP");
                     sum+=earned;if(sum>xp)throw new IllegalArgumentException("Member contribution exceeds guild XP");

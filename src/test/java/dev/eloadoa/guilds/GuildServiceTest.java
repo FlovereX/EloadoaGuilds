@@ -114,6 +114,30 @@ public class GuildServiceTest {
         finalLoad.adminDisband(h.id());
         yes(finalLoad.all().isEmpty(),"staff disband removes guild");
         yes(new GuildService(file,3,2,60,clock,x->{}).all().isEmpty(),"staff deletion persists");
+        Path crossFile=root.resolve("cross.properties");
+        GuildService cross=new GuildService(crossFile,5,3,60,clock,x->{});
+        UUID javaId=UUID.randomUUID(),bedrockId=UUID.randomUUID(),other=UUID.randomUUID();
+        Guild mixed=cross.create(bedrockId,".Alice","Cross Platform");
+        cross.invite(bedrockId,javaId);mixed=cross.accept(javaId,"Alice",mixed.id());
+        cross.invite(bedrockId,other);
+        final UUID mixedId=mixed.id();
+        deny(()->cross.accept(other,".bad name",mixedId),"invalid invite acceptance refused");
+        mixed=cross.accept(other,".한글_Name",mixedId);
+        yes(byName(mixed,".ALICE").id().equals(bedrockId)&&byName(mixed,"Alice").id().equals(javaId),"separate Java and Floodgate member labels");
+        cross.awardActiveBatch(java.util.Map.of(bedrockId,mixedId));
+        cross.refreshName(bedrockId,".New_Name#1234");
+        deny(()->cross.refreshName(bedrockId,".Bad\nName"),"invalid name update refused");
+        var reloaded=new GuildService(crossFile,5,3,60,clock,x->{});
+        Guild saved=reloaded.requireGuild(bedrockId);
+        yes(saved.members().get(bedrockId).name().equals(".New_Name#1234")&&saved.members().get(bedrockId).xp()>0&&saved.members().get(bedrockId).role()==Role.LEADER,"Bedrock leader rename XP and role persist");
+        yes(saved.members().get(javaId).name().equals("Alice")&&saved.members().get(other).name().equals(".한글_Name"),"Java and Unicode membership survives restart");
+        for(String invalid:java.util.List.of(".","..Name",".Bad Name",".Bad§Name",".Bad&Name","A".repeat(17),"."+"A".repeat(33))) {
+            deny(()->reloaded.create(UUID.randomUUID(),invalid,"Invalid User"),"invalid creation rejected");
+        }
+        reloaded.refreshName(other,".New_Name#1234");
+        final Guild ambiguous=reloaded.requireGuild(bedrockId);
+        deny(()->byName(ambiguous,".New_Name#1234"),"ambiguous name rejected");
+        yes(byName(ambiguous,other.toString()).id().equals(other),"UUID resolves ambiguous member");
         System.out.println("PASS: "+checks+" guild service checks.");
         ProgressionTest.run();
         ExtrasTest.run();

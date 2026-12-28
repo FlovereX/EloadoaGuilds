@@ -14,7 +14,7 @@ final class GuildPlaceholders extends PlaceholderExpansion {
     }
     @Override public String getIdentifier(){return "eloadoaguilds";}
     @Override public String getAuthor(){return "Eloadoa Network";}
-    @Override public String getVersion(){return "0.6.1";}
+    @Override public String getVersion(){return "0.6.2";}
     @Override public boolean persist(){return true;}
     @Override public String onRequest(OfflinePlayer player,String params){
         return GuildIdentity.placeholder(player==null?null:service.find(player.getUniqueId()).orElse(null),params.toLowerCase(Locale.ROOT));

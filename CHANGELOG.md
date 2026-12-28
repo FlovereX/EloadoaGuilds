@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+- Accept default Floodgate dot-prefixed member names on create, accept, rename and reload without changing guild data schema.
+- Refuse invalid names before saving and ambiguous member-name lookups; use UUID for ambiguous names.
+- Keep the existing skin fallback for missing textures.
+
 ## 0.6.1
 - Show actual member skins in the roster for online and offline players, plus the personal contribution head.
 - Resolve missing textures asynchronously by UUID, with limited caching, retries and safe live menu updates. Default heads remain if a skin is unavailable.

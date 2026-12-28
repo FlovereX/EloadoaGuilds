@@ -1,12 +1,12 @@
-# EloadoaGuilds 0.6.1
+# EloadoaGuilds 0.6.2
 
 For Eloadoa Paper 1.21.11 / Java 21.
 
-**Download:** [EloadoaGuilds-0.6.1.jar](dist/EloadoaGuilds-0.6.1.jar) (latest compiled version). Install on the Eloadoa backend only, not Velocity or Seven Crowns. Core features require no database or additional plugins. PlaceholderAPI and Skript are optional integrations.
+**Download:** [EloadoaGuilds-0.6.2.jar](dist/EloadoaGuilds-0.6.2.jar) (latest compiled version). Install on the Eloadoa backend only, not Velocity or Seven Crowns. Core features require no database or additional plugins. PlaceholderAPI and Skript are optional integrations.
 
 ## Install
 1. Schedule a restart, stop the Eloadoa Paper backend and back up its plugin data.
-2. Remove the old EloadoaGuilds JAR from plugins/ and upload EloadoaGuilds-0.6.1.jar. Keep plugins/EloadoaGuilds/ intact. Never run two versions together.
+2. Remove the old EloadoaGuilds JAR from plugins/ and upload EloadoaGuilds-0.6.2.jar. Keep plugins/EloadoaGuilds/ intact. Never run two versions together.
 3. Start Paper. Look for "EloadoaGuilds enabled: 0 guilds loaded." (or existing count).
 4. Verify /plugins and /guild on a regular, non-OP account.
 5. If the server already has a plugin claiming /guild or /gc, use /eloadoaguilds:guild or /eloadoaguilds:gc and resolve the conflict before launch.
@@ -136,5 +136,9 @@ Version 0.6.0 accepts schema 1 and 2, retaining prior guild IDs, members, roles,
 - With TAB and PlaceholderAPI installed, validate the placeholder and rank formatting on a tagged guild. Test public chat and /gc separately.
 
 ## Build
-Source requires a Java 21 JDK and Maven. Run mvn clean package. The test phase runs the standalone GuildServiceTest harness; artifact at target/EloadoaGuilds-0.6.1.jar. Paper API and PlaceholderAPI are provided dependencies, not bundled.
+Source requires a Java 21 JDK and Maven. Run mvn clean package. The test phase runs the standalone GuildServiceTest harness; artifact at target/EloadoaGuilds-0.6.2.jar. Paper API and PlaceholderAPI are provided dependencies, not bundled.
 The delivered artifact was compiled with ECJ against the Paper 1.21.11 API snapshot and PlaceholderAPI 2.11.6, targeting Java 21, and passed 269 standalone checks (61 service, 158 progression/migration, 36 challenge/cosmetic/Foreman, 14 skin-cache checks). Maven build instructions are provided for future development. Live Paper startup, actual GUIs, and installed TAB/Skript hook behavior still require on-server verification.
+
+## Bedrock / Floodgate compatibility
+
+Keep the default Floodgate username-prefix of "." and replace-spaces: true. The plugins accept the original Java name format plus dot-prefixed labels (letters, numbers, combining marks, underscores and an optional numeric suffix; maximum 33 UTF-16 units). UUIDs remain the identity; the prefix is not used for authorization. Linked accounts keep the identity supplied by Floodgate. No data schema changes. Back up all plugin data before upgrading: older releases cannot load newly saved dot-prefixed names. Test on the actual Paper/Velocity network before opening Bedrock access publicly. Bedrock skin textures may be unavailable; default heads are the fallback.
