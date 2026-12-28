@@ -1,0 +1,33 @@
+name: Publish EloadoaGuilds 0.6.2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-v0.6.2.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: 4539a9b85b3457791a92a6d661b369de4e7f7bf6
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/blobs/48e8025826116eb4c3af9214c3d17e5f60999b4c" --jq .content | base64 --decode > 'EloadoaGuilds-0.6.2.jar'
+          cat > SHA256SUMS <<'EOF'
+          e530b888eda88c99d91b1630fd2d13ce8e582f5b451ff847df0a1bdc692d3da1  EloadoaGuilds-0.6.2.jar
+          EOF
+          sha256sum -c SHA256SUMS
+          cat > RELEASE_NOTES.md <<'EOF'
+          Bedrock / Floodgate compatibility: accepts default dot-prefixed gamertags, keeps Java validation and UUID-based identity intact.
+          
+          No storage schema changes. 283 standalone checks passed. Live Geyser/Velocity/Paper testing remains pending.
+          
+          Back up plugin data and stop servers before replacing JARs. Existing older versions cannot load newly saved Floodgate names. Keep the existing EloadoaGuilds data folder. Missing skin textures retain the fallback head.
+          EOF
+          if gh release view 'v0.6.2' >/dev/null 2>&1; then echo "Release already exists"; exit 1; fi
+          gh release create 'v0.6.2' 'EloadoaGuilds-0.6.2.jar' SHA256SUMS --target "$RELEASE_COMMIT" --title 'EloadoaGuilds 0.6.2 - Bedrock compatibility' --notes-file RELEASE_NOTES.md
