@@ -1,5 +1,17 @@
-# Eloadoa Guilds 0.1.0 - restart after changes.
-# Guild capacity is global for now; XP-based capacity comes in 0.2.
+# Eloadoa Guilds 0.2.0 - restart after changes.
+# Starting capacity. Levels 10/20/30 add 10 slots each up to 40.
 max-members: 10
 max-guilds: 500
 invite-expiry-seconds: 600
+progression:
+  enabled: true
+  # Exact Paper world names. Do not add the hub.
+  worlds:
+    - world
+    - world_nether
+    - world_the_end
+  # Each minute must include real gameplay activity.
+  active-minutes-per-award: 5
+  xp-per-award: 25
+  # Across every guild per player; midnight America/New_York.
+  daily-xp-cap: 600

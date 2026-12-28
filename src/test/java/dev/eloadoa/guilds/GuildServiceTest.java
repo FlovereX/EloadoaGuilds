@@ -22,7 +22,7 @@ public class GuildServiceTest {
         Path file=root.resolve("guilds.properties");
         TestClock clock=new TestClock();AtomicInteger errors=new AtomicInteger();
         UUID a=UUID.randomUUID(),b=UUID.randomUUID(),c=UUID.randomUUID(),d=UUID.randomUUID(),e=UUID.randomUUID();
-        GuildService s=new GuildService(file,3,2,60,clock,x->errors.incrementAndGet());
+        GuildService s=new GuildService(file,3,2,60,5000,5000,clock,x->errors.incrementAndGet());
         yes(s.all().isEmpty(),"empty initial state");
         deny(()->s.create(a,"Alice","a"),"short name");
         deny(()->s.create(a,"Alice","&4bad"),"format injection");
@@ -33,6 +33,8 @@ public class GuildServiceTest {
         deny(()->s.create(b,"Bob","night grove"),"case insensitive duplicate");
         Guild h=s.create(e,"Evan","Daylight");
         deny(()->s.create(d,"Dan","Third Guild"),"global guild limit");
+        deny(()->s.tag(a,"NG"),"tag locked below level 5");
+        s.awardActiveBatch(java.util.Map.of(a,g.id(),e,h.id()));
         yes(s.tag(a,"NG").tag().equals("NG"),"tag saved");
         deny(()->s.tag(e,"ng"),"tag collision");
         deny(()->s.tag(a,"bad tag"),"bad tag");
@@ -113,5 +115,6 @@ public class GuildServiceTest {
         yes(finalLoad.all().isEmpty(),"staff disband removes guild");
         yes(new GuildService(file,3,2,60,clock,x->{}).all().isEmpty(),"staff deletion persists");
         System.out.println("PASS: "+checks+" guild service checks.");
+        ProgressionTest.run();
     }
 }

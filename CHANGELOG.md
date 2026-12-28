@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.2.0
+- Added 50 guild levels, active survival XP, persistent per-player daily XP cap in Eastern time, member XP contributions and paginated guild rankings.
+- Added an experience progress bar, guild milestones, capacity unlocks, and level-5 custom tag unlock. Existing tags remain in place.
+- Guild membership, names, tags and roles migrate from v0.1 data without losing information. Save format advances to schema 2 on first mutation; backup is required before upgrade.
+- Activity sampling excludes hub, creative/flying, idle and offline players; not a full anti-cheat.
+- Preserved prior guild-management and chat features. No economy rewards or Foreman changes.
+- Verified Java 21 compilation against Paper 1.21.11, 219 standalone checks. Live server testing pending.
+
+## 0.1.0
+- Initial guild dashboard, membership, invitations, roles, private chat, persistence, staff moderation and GUI protections.

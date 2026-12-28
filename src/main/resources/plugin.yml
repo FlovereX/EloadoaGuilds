@@ -1,5 +1,5 @@
 name: EloadoaGuilds
-version: 0.1.0
+version: 0.2.0
 main: dev.eloadoa.guilds.EloadoaGuilds
 api-version: '1.21.11'
 description: Private social guilds for Eloadoa SMP.
@@ -23,3 +23,6 @@ permissions:
   eloadoa.guilds.admin:
     description: Moderate guild names, tags, descriptions and membership groups.
     default: op
+  eloadoa.guilds.earn-xp:
+    description: Earn guild XP during eligible active survival play.
+    default: true
