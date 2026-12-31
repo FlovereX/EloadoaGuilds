@@ -105,7 +105,8 @@ public final class FakePaper {
         calls.put("getPluginCommand",a->commands.get((String)a[0]));
         calls.put("createBossBar",a->stub(org.bukkit.boss.BossBar.class,Map.of()));
         calls.put("broadcast",a->{broadcasts.add(plain(a[0]));return 0;});
-        calls.put("getConsoleSender",a->stub(ConsoleCommandSender.class,Map.of("getName",b->"CONSOLE","hasPermission",b->true)));
+        var console=stub(ConsoleCommandSender.class,Map.of("getName",b->"CONSOLE","isOp",b->true,"hasPermission",b->consoleMay(b[0].toString())));
+        calls.put("getConsoleSender",a->console);
         calls.put("getCurrentTick",a->(int)tick);
         calls.put("shutdown",a->{shutdown=true;return null;});
         server=stub(Server.class,calls);
@@ -172,6 +173,17 @@ public final class FakePaper {
         catch(CommandException e){who.seen.add("ERROR "+e.getCause());}
         return List.copyOf(who.seen);
     }
+    /** Runs a command as any sender. False when the command does not exist. */
+    boolean as(CommandSender sender,String line){
+        String[] parts=line.split(" ",-1);PluginCommand c=commands.get(parts[0]);
+        if(c==null||!plugin.isEnabled())return false;
+        c.execute(sender,parts[0],Arrays.copyOfRange(parts,1,parts.length));return true;
+    }
+    /** As in Bukkit, the console is an operator but does not hold permissions that default to false. */
+    private boolean consoleMay(String permission){
+        return plugin.getDescription().getPermissions().stream().filter(p->p.getName().equals(permission)).allMatch(p->p.getDefault().getValue(true));
+    }
+    boolean console(String line){return as(server.getConsoleSender(),line);}
     static final class Client {
         final UUID id=UUID.randomUUID();final String name;Player player;boolean online=true;
         final List<String> seen=new ArrayList<>();final List<byte[]> sent=new ArrayList<>();

@@ -3,8 +3,8 @@
 ## Unreleased
 - Guild chat (`/gc`, `/guild chat`) now respects EssentialsX mutes and is refused when the mute cannot be checked.
 - A malformed `config.yml` is reported and left unchanged instead of being replaced with defaults.
-- One unreadable Foreman total no longer disables donation credit, and a wrong Foreman total no longer credits past donations again. Credit is limited to one stack per `/donate` command, and a lower total is accepted as a Foreman reset only after one minute.
-- No change to guild data or permissions. EssentialsX is a new optional dependency, needed for guild chat.
+- Foreman credit now comes from the donation report sent by the updated Foreman script, with a unique ID per donation. The plugin no longer reads Foreman totals, so resets and wrong totals cannot create credit. **The updated script is required for guild donation credit.**
+- Guild data stays at schema 3 with one added key, `donations.recent`, which 0.6.2 ignores. New hidden permission `eloadoa.guilds.donation-report`. EssentialsX is a new optional dependency, needed for guild chat.
 
 ## 0.6.2
 - Accept default Floodgate dot-prefixed member names on create, accept, rename and reload without changing guild data schema.

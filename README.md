@@ -83,9 +83,27 @@ Test with `/papi parse me %eloadoaguilds_tag_colored%`, then `/tab reload`. This
 
 ## Community Foreman (Skript)
 
-The optional read-only hook uses Eloadoa's existing `/donate` and global Skript variable `eloadoa::foreman-v2::players::<UUID>::total`. It captures the total immediately before the normal player command and reads the actual positive delta on the next server tick. It never changes Skript variables, donations, unlock permissions, project phases, inventory, money or guild XP. Commands that donate zero items earn zero credit. Repeated commands in a tick are coalesced. If the total is briefly unreadable after a donation, the plugin keeps the original baseline and checks again for about ten seconds, then drops that donation. A total below the highest one known is not trusted until it has stayed consistent for one minute, which is how a real Foreman reset is recognised; donations in that minute get no guild credit. Credit is never more than one held stack (64) per `/donate` command. A larger rise means a reading was wrong, so it is logged and nothing is credited. Historical donations are intentionally not attributed; only new successful donations by a current guild member are tracked. If a player changes guild/world/mode or disconnects before verification, or a server shuts down before the scheduled check, the guild gets no credit for that unverified delta (Foreman itself is unaffected). Direct admin edits, aliases, other donation commands, or an entirely different Foreman script are not supported. Existing Skript data remains the authority.
+The Foreman script reports every donation it has accepted. The report is the last step of `/donate`, after the items are taken and all Foreman totals are updated:
 
-Open /guild foreman to view your current membership contribution, guild lifetime total and cosmetic achievement milestones at 64, 512 and 4096 materials. If Skript or its variable API is unavailable, the rest of the guild plugin still works.
+```text
+set {_donation} to random uuid
+if plugin "EloadoaGuilds" is enabled:
+    execute console command "eloadoaguilds:guilddonation %uuid of player% %{_take}% %{_donation}%"
+if plugin "EloadoaQuests" is enabled:
+    execute console command "eloadoaquests:questdonation %uuid of player% %{_take}% %{_donation}%"
+```
+
+- **Exact amounts.** The plugin credits the reported amount and never reads the Foreman's running totals, so a reset or wrong total cannot create credit. Failed and empty-hand attempts are never reported.
+- **Once only.** Each donation has its own ID. The ID and the credit are saved in the same atomic replacement of `guilds.properties`, so a crash keeps both or neither. The newest 1,000 IDs are remembered across restarts.
+- **At most once.** Reports are not queued or retried. If the plugin is off, the player is offline or not eligible, or the save fails, that donation gets no guild credit. Missing credit is preferred over duplicate credit.
+- **Console only.** The report must come from the server console itself. Players, operators, RCON and command blocks are refused whatever permissions they hold. Anyone with console or script access is trusted.
+- **Independent.** The plugin never changes Skript variables, project phases, inventory, money or guild XP, and an error here cannot stop the script.
+
+After a hard server crash, Minecraft and Skript can lose their most recent changes: Skript does not save variables the moment they are set. The Foreman total may then be lower than the credit here, and returned materials can be donated and counted again. The plugin cannot detect that. A normal stop or restart is not affected.
+
+This needs the updated Foreman script. With an older script, `/donate` works but earns no guild credit.
+
+Open /guild foreman to view your current membership contribution, guild lifetime total and cosmetic achievement milestones at 64, 512 and 4096 materials. If Skript is unavailable, the rest of the guild plugin still works.
 
 ## Moderation and configuration safety
 

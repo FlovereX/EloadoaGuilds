@@ -24,7 +24,11 @@ final class GuildService {
     }
     record Invite(UUID guild, UUID player, long expires) {}
     record Award(UUID player, UUID guild, int xp, int oldLevel, int newLevel) {}
-    private record Loaded(Map<UUID,Guild> guilds, LocalDate day, Map<UUID,Integer> daily, Map<UUID,Integer> credits) {}
+    private record Loaded(Map<UUID,Guild> guilds, LocalDate day, Map<UUID,Integer> daily, Map<UUID,Integer> credits, Set<UUID> donated) {}
+    enum Donation { CREDITED, DUPLICATE, NO_GUILD }
+    /** Newest donation IDs kept across the server. The Foreman script never sends an old one again. */
+    static final int REMEMBERED=1000;
+    private static final String DONATED="donations.recent";
     private static final ZoneId XP_ZONE=ZoneId.of("America/New_York");
     static final class Denied extends RuntimeException { private static final long serialVersionUID = 1L; Denied(String message) { super(message); } }
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 _-]{2,23}");
@@ -42,6 +46,7 @@ final class GuildService {
     private volatile Map<UUID,Guild> membership=Map.of();
     private LocalDate dailyDate;
     private Map<UUID,Integer> daily, credits;
+    private Set<UUID> donated;
     private final int awardXp,dailyCap;
     private final Map<UUID, Map<UUID, Invite>> invites = new HashMap<>();
     GuildService(Path file, int maxMembers, int maxGuilds, int inviteSeconds, Clock clock, Consumer<IOException> onSaveError) throws IOException {
@@ -53,7 +58,7 @@ final class GuildService {
         this.file = file; this.maxMembers = maxMembers; this.maxGuilds = maxGuilds;
         this.inviteSeconds = inviteSeconds; this.clock = clock; this.onSaveError = onSaveError;
         Loaded loaded=load();
-        this.guilds=loaded.guilds();this.dailyDate=loaded.day();this.daily=loaded.daily();this.credits=loaded.credits();
+        this.guilds=loaded.guilds();this.dailyDate=loaded.day();this.daily=loaded.daily();this.credits=loaded.credits();this.donated=loaded.donated();
         rebuildMembership();
     }
     private static void require(boolean ok, String message) { if (!ok) throw new Denied(message); }
@@ -86,12 +91,15 @@ final class GuildService {
     private static void officer(Guild g, UUID actor) { require(role(g, actor) != Role.MEMBER, "Only guild leaders and officers can do that."); }
     private static void leader(Guild g, UUID actor) { require(role(g, actor) == Role.LEADER, "Only the guild leader can do that."); }
     private void commit(Map<UUID, Guild> candidate) {
-        LocalDate now=today();commit(candidate,now,dailyDate.equals(now)?daily:Map.of(),dailyDate.equals(now)?credits:Map.of());
+        commit(candidate,donated);
     }
-    private void commit(Map<UUID,Guild> candidate,LocalDate day,Map<UUID,Integer> ledger,Map<UUID,Integer> activityLedger){
-        try { save(candidate,day,ledger,activityLedger); }
+    private void commit(Map<UUID,Guild> candidate,Set<UUID> donations){
+        LocalDate now=today();commit(candidate,now,dailyDate.equals(now)?daily:Map.of(),dailyDate.equals(now)?credits:Map.of(),donations);
+    }
+    private void commit(Map<UUID,Guild> candidate,LocalDate day,Map<UUID,Integer> ledger,Map<UUID,Integer> activityLedger,Set<UUID> donations){
+        try { save(candidate,day,ledger,activityLedger,donations); }
         catch (IOException e) { onSaveError.accept(e); throw new Denied("Could not save guild data. No changes were made. Contact staff."); }
-        guilds=candidate; dailyDate=day; daily=new HashMap<>(ledger);credits=new HashMap<>(activityLedger);rebuildMembership();
+        guilds=candidate; dailyDate=day; daily=new HashMap<>(ledger);credits=new HashMap<>(activityLedger);donated=donations;rebuildMembership();
     }
     int activityCap(){return Math.max(1,(dailyCap+awardXp-1)/awardXp);}
     int creditsToday(UUID player){return dailyDate.equals(today())?credits.getOrDefault(player,0):0;}
@@ -127,7 +135,7 @@ final class GuildService {
             ledger.merge(player,amount,Integer::sum);
             awards.add(new Award(player,g.id(),amount,GuildProgression.level(g.xp()),GuildProgression.level(newXp)));
         }
-        if(changed||!awards.isEmpty())commit(next,date,ledger,activityLedger);
+        if(changed||!awards.isEmpty())commit(next,date,ledger,activityLedger,donated);
         return new ActivityResult(List.copyOf(awards),List.copyOf(completions));
     }
     private void replace(Guild g) {
@@ -174,11 +182,19 @@ final class GuildService {
         require(GuildProgression.level(g.xp())>=GuildExtras.EMBLEM_LEVEL,"Emblems unlock at level 25.");
         Guild changed=g.withExtras(g.extras().withEmblem(value));replace(changed);return changed;
     }
-    boolean donate(UUID actor,UUID expectedGuild,long amount){
+    /**
+     * Credits one accepted donation. Its ID and the credit are one atomic file replacement, so a crash
+     * keeps both or neither. A failed save keeps neither and is not retried.
+     */
+    Donation donate(UUID actor,int amount,UUID donation){
+        if(donated.contains(donation))return Donation.DUPLICATE;
         Guild g=find(actor).orElse(null);
-        if(g==null||!g.id().equals(expectedGuild)||amount<=0)return false;
+        if(g==null)return Donation.NO_GUILD;
         var members=new LinkedHashMap<>(g.members());members.put(actor,members.get(actor).withDonation(amount));
-        replace(g.withMembers(members).withExtras(g.extras().donation(amount)));return true;
+        var next=new LinkedHashMap<>(guilds);next.put(g.id(),g.withMembers(members).withExtras(g.extras().donation(amount)));
+        var ids=new LinkedHashSet<>(donated);ids.add(donation);
+        while(ids.size()>REMEMBERED)ids.removeFirst();
+        commit(next,ids);return Donation.CREDITED;
     }
     private void prune() {
         long now = clock.millis();
@@ -272,7 +288,7 @@ final class GuildService {
         });
     }
     private Loaded load() throws IOException {
-        if (Files.notExists(file)) return new Loaded(new LinkedHashMap<>(),today(),new HashMap<>(),new HashMap<>());
+        if (Files.notExists(file)) return new Loaded(new LinkedHashMap<>(),today(),new HashMap<>(),new HashMap<>(),new LinkedHashSet<>());
         var p = new Properties();
         try (InputStream in = Files.newInputStream(file)) { p.load(in); }
         catch (IllegalArgumentException e) { throw new IOException("Invalid guild file",e); }
@@ -327,11 +343,15 @@ final class GuildService {
                 if (members.size()>40 || members.values().stream().filter(m -> m.role()==Role.LEADER).count()!=1) throw new IllegalArgumentException("Guild must have one leader");
                 if (result.put(id,new Guild(id,name,tag,description,created,members,xp,extras)) != null) throw new IllegalArgumentException("Duplicate guild UUID");
             }
-            return new Loaded(result,day,ledger,activityLedger);
+            // Absent in data saved by 0.6.2 and older, which also ignore it after a rollback.
+            Set<UUID> ids=new LinkedHashSet<>();
+            for(String raw:p.getProperty(DONATED,"").split(","))if(!raw.isEmpty())ids.add(UUID.fromString(raw));
+            return new Loaded(result,day,ledger,activityLedger,ids);
         } catch (RuntimeException e) { throw new IOException("Guild data is invalid; refusing to replace it.",e); }
     }
-    private void save(Map<UUID,Guild> data,LocalDate day,Map<UUID,Integer> ledger,Map<UUID,Integer> activityLedger) throws IOException {
+    private void save(Map<UUID,Guild> data,LocalDate day,Map<UUID,Integer> ledger,Map<UUID,Integer> activityLedger,Set<UUID> donations) throws IOException {
         var p = new Properties(); p.setProperty("schema","3");
+        p.setProperty(DONATED,String.join(",",donations.stream().map(UUID::toString).toList()));
         p.setProperty("daily.date",day.toString());
         p.setProperty("daily.players",String.join(",",ledger.keySet().stream().map(UUID::toString).toList()));
         for(var entry:ledger.entrySet())p.setProperty("daily."+entry.getKey(),entry.getValue().toString());

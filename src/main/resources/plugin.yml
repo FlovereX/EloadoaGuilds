@@ -14,7 +14,15 @@ commands:
     description: Send a message to your guild.
     usage: /gc <message>
     permission: eloadoa.guilds.use
+  guilddonation:
+    description: Console only. Receives accepted donations from the Foreman script.
+    usage: /guilddonation <player uuid> <amount> <donation uuid>
+    permission: eloadoa.guilds.donation-report
 permissions:
+  eloadoa.guilds.donation-report:
+    # Must stay "op": the console counts as an operator, and "false" would lock it out too.
+    description: Hides the console-only donation report command. Granting it does not allow anyone to report.
+    default: op
   eloadoa.guilds.use:
     description: Access guild menus and commands.
     default: true
