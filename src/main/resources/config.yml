@@ -1,4 +1,4 @@
-# Eloadoa Guilds 0.6.2 - restart after changes.
+# Eloadoa Guilds 0.7.0 - restart after changes.
 # Starting capacity. Levels 10/20/30 add 10 slots each up to 40.
 max-members: 10
 max-guilds: 500
