@@ -106,6 +106,7 @@ public final class FakePaper {
         calls.put("createBossBar",a->stub(org.bukkit.boss.BossBar.class,Map.of()));
         calls.put("broadcast",a->{broadcasts.add(plain(a[0]));return 0;});
         calls.put("getConsoleSender",a->stub(ConsoleCommandSender.class,Map.of("getName",b->"CONSOLE","hasPermission",b->true)));
+        calls.put("getCurrentTick",a->(int)tick);
         calls.put("shutdown",a->{shutdown=true;return null;});
         server=stub(Server.class,calls);
         Field f=Bukkit.class.getDeclaredField("server");f.setAccessible(true);f.set(null,server);

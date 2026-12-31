@@ -32,7 +32,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private ForemanHook foreman;
     private MemberHeads memberHeads;
     private Runnable unregisterPlaceholders;
-    private final DonationTracker donations=new DonationTracker();
+    private final DonationTracker donations=new DonationTracker(Bukkit::getCurrentTick);
     private static final int FOREMAN_ATTEMPTS=10;
     private boolean foremanWarned;
     private int activeMinutes;
@@ -133,7 +133,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
         UUID id=p.getUniqueId();Guild g=service.find(id).orElse(null);
         if(g==null)return;
         OptionalLong before=readForeman(g,id);
-        if(before.isEmpty())return;
+        if(before.isEmpty()){donations.repeated(id);return;}
         DonationTracker.Pending pending=donations.begin(id,g.id(),before.getAsLong());
         if(pending!=null)Bukkit.getScheduler().runTask(this,()->settleDonation(p,pending,1));
     }
@@ -144,11 +144,13 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
         Guild current=service.find(id).orElse(null);
         if(foreman==null||!p.isOnline()||!donationEligible(p)||current==null){donations.reset(id);return;}
         OptionalLong after=readForeman(current,id);
-        if(after.isEmpty()){
+        if(after.isEmpty()||!donations.readable(pending,after.getAsLong())){
             if(attempt>=FOREMAN_ATTEMPTS)donations.reset(id);
             else Bukkit.getScheduler().runTaskLater(this,()->settleDonation(p,pending,attempt+1),20L);
             return;
         }
+        if(donations.excessive(pending,after.getAsLong()))
+            getLogger().warning("Foreman total of "+p.getName()+" rose by more than one stack per /donate command; no guild credit given.");
         long amount=donations.finish(id,pending,current.id(),after.getAsLong());
         try{if(amount>0&&service.donate(id,current.id(),amount))msg(p,"Guild Foreman contribution: +"+amount+" materials!");}
         catch(Denied e){error(p,e.getMessage());}
@@ -156,11 +158,11 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     /** Empty means "cannot tell right now". Only a hook that no longer fits Skript is switched off. */
     private OptionalLong readForeman(Guild g,UUID id){
         // Credited materials were part of the total once, so they still count as history after a restart.
-        if(g!=null&&g.members().containsKey(id))donations.observe(id,g.members().get(id).donations());
+        if(g!=null&&g.members().containsKey(id))donations.history(id,g.members().get(id).donations());
         try{
-            OptionalLong total=foreman.total(id);
-            if(total.isEmpty()&&donations.known(id))throw new IllegalStateException("Foreman total is missing for a player who has donated");
-            foremanWarned=false;return OptionalLong.of(total.orElse(0));
+            // A missing value reads as zero; the tracker decides whether that can be trusted.
+            OptionalLong total=OptionalLong.of(foreman.total(id).orElse(0));
+            foremanWarned=false;return total;
         }catch(IllegalAccessException|LinkageError e){
             foreman=null;donations.clear();getLogger().log(Level.WARNING,"Foreman hook disabled: this Skript version is not supported.",e);
         }catch(ReflectiveOperationException|RuntimeException e){
