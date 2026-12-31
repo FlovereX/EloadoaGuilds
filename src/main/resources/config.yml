@@ -20,6 +20,6 @@ progression:
 # If your chat formatter adds the PAPI tag itself, disable this to avoid duplication.
 chat:
   append-guild-tag: true
-# Read-only integration with Eloadoa's existing Skript Foreman /donate command.
+# Guild credit for donations reported by the Eloadoa Foreman script (console only).
 foreman:
   enabled: true

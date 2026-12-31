@@ -40,9 +40,10 @@ final class ExtrasTest {
         for(int i=0;i<20;i++)s.recordActivity(Map.of(a,g));
         yes(s.creditsToday(a)==24&&s.earnedToday(a)==600,"separate credit cap");
         yes(s.requireGuild(a).extras().weekly()==22,"no credit above cap");
-        // Donation credit is actual delta, persists and cannot be applied to another guild.
-        yes(s.donate(a,g,64)&&s.donate(b,g,15),"valid donation");
-        yes(!s.donate(a,UUID.randomUUID(),99)&&!s.donate(c,g,1)&&!s.donate(a,g,0),"invalid donations rejected");
+        // Donation credit persists and each ID counts once.
+        UUID first=UUID.randomUUID();
+        yes(s.donate(a,64,first)==Donation.CREDITED&&s.donate(b,15,UUID.randomUUID())==Donation.CREDITED,"valid donation");
+        yes(s.donate(a,64,first)==Donation.DUPLICATE&&s.donate(b,64,first)==Donation.DUPLICATE&&s.donate(c,1,UUID.randomUUID())==Donation.NO_GUILD,"invalid donations rejected");
         yes(s.requireGuild(a).extras().donations()==79&&s.requireGuild(a).members().get(a).donations()==64,"guild and member totals");
         s.description(a,"changed");s.adminRename(g,"New Original");s.refreshName(a,"AliceNew");
         s.changeRole(a,b,Role.OFFICER);s.transfer(a,b);
@@ -51,6 +52,7 @@ final class ExtrasTest {
         yes(s.recordActivity(Map.of(a,other.id())).awards().isEmpty()&&s.requireGuild(a).extras().daily()==0,"guild hopping blocked");
         GuildService restored=new GuildService(file,10,500,600,25,600,clock,e->{});
         yes(restored.requireGuild(b).extras().donations()==79&&restored.requireGuild(b).members().get(b).donations()==15,"donations survive restart");
+        yes(restored.donate(b,64,first)==Donation.DUPLICATE,"donation ID survives other saves, guild changes and a restart");
         yes(restored.requireGuild(b).extras().dailyWins()==1&&restored.creditsToday(a)==24,"achievement and ledger survive restart");
         clock.time=Instant.parse("2026-12-28T05:01:00Z");
         yes(restored.challenges(restored.requireGuild(b)).weekly()==0&&restored.challenges(restored.requireGuild(b)).daily()==0,"Monday Eastern reset");
@@ -82,18 +84,8 @@ final class ExtrasTest {
         GuildService highReload=new GuildService(highFile,10,500,600,25000,2000000,clock,e->{});
         yes(highReload.requireGuild(c).extras().color()==GuildExtras.TagColor.AQUA&&highReload.requireGuild(c).extras().emblem()==GuildExtras.Emblem.CROWN,"cosmetics persisted");
         Files.delete(highFile);Files.createDirectory(highFile);
-        deny(()->highReload.donate(c,highGuild.id(),100),"failed donation persistence");
+        deny(()->highReload.donate(c,99,UUID.randomUUID()),"failed donation persistence");
         yes(highReload.requireGuild(c).extras().donations()==0,"failed write changes no contribution");
-        // Actual-command delta and stale scheduled bookkeeping.
-        DonationTracker t=new DonationTracker();
-        var pending=t.begin(a,g,1000);yes(pending!=null&&t.begin(a,g,1020)==null,"multiple commands share baseline");
-        yes(t.finish(a,pending,g,1064)==64,"only new materials credited");
-        yes(t.finish(a,pending,g,1064)==0,"no duplicate credit");
-        var reset=t.begin(a,g,1064);t.reset(a);var next=t.begin(a,g,1100);
-        yes(t.finish(a,reset,g,1164)==0&&t.finish(a,next,g,1164)==64,"stale task cannot steal a new pending donation");
-        var wrong=t.begin(a,g,1164);yes(t.finish(a,wrong,other.id(),1200)==0,"guild change blocks delta");
-        var decreased=t.begin(a,g,1200);yes(t.finish(a,decreased,g,10)==0,"counter reset not awarded");
-        var noChange=t.begin(a,g,10);yes(t.finish(a,noChange,g,10)==0,"failed donation not awarded");
         System.out.println("PASS: "+checks+" challenge, cosmetic, migration and Foreman checks.");
     }
 }
