@@ -114,6 +114,8 @@ public final class FakePaper {
     static URL build()throws Exception{
         return Path.of(FakePaper.class.getProtectionDomain().getCodeSource().getLocation().toURI()).resolveSibling("classes").toUri().toURL();
     }
+    /** A released JAR from dist, for checks against what servers run today. */
+    static URL released(String name)throws Exception{return Path.of(build().toURI()).resolve("../../dist/"+name).normalize().toUri().toURL();}
     FakePaper enable()throws Exception{return enable(build());}
     FakePaper enable(URL source)throws Exception{
         Loader loader=new Loader(this,source);
@@ -165,7 +167,9 @@ public final class FakePaper {
     List<String> run(Client who,String line){
         String[] parts=line.split(" ",-1);who.seen.clear();
         PluginCommand c=commands.get(parts[0]);if(c==null)throw new AssertionError("No command "+parts[0]);
-        c.execute(who.player,parts[0],Arrays.copyOfRange(parts,1,parts.length));return List.copyOf(who.seen);
+        try{c.execute(who.player,parts[0],Arrays.copyOfRange(parts,1,parts.length));}
+        catch(CommandException e){who.seen.add("ERROR "+e.getCause());}
+        return List.copyOf(who.seen);
     }
     static final class Client {
         final UUID id=UUID.randomUUID();final String name;Player player;boolean online=true;

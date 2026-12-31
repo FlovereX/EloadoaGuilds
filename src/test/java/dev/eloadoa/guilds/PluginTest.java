@@ -13,6 +13,7 @@ public final class PluginTest {
         muteFailures(root);
         config(root);
         donations(root);
+        released(root);
         System.out.println("PASS: "+checks+" guild plugin startup, mute and donation checks.");
     }
     /** Stores a two-member guild the way the released plugin does, then starts the plugin on it. */
@@ -148,5 +149,19 @@ public final class PluginTest {
         Donor left=new Donor(root.resolve("d-left"),1000,null);left.begin();left.fail=true;left.paper.tick(1);left.fail=false;
         left.paper.fire(new org.bukkit.event.player.PlayerQuitEvent(left.player.player,(String)null));left.total=1064;left.paper.tick(60);
         yes(left.credited()==0,"leaving drops an unverified donation");
+    }
+    /** Guild data and config must load both after updating and after rolling back. */
+    private static void released(Path root)throws Exception{
+        Path folder=root.resolve("released");FakePaper old=new FakePaper(folder).essentials();var leader=old.join("Leader");
+        old.enable(FakePaper.released("EloadoaGuilds-0.6.2.jar"));
+        new GuildService(folder.resolve("guilds.properties"),10,500,600,java.time.Clock.systemUTC(),e->{}).create(leader.id,"Leader","Upgrade Path");
+        old.disable();old=new FakePaper(folder).essentials();old.online.put(leader.id,leader.player);old.enable(FakePaper.released("EloadoaGuilds-0.6.2.jar"));
+        old.run(leader,"guild description Old words");old.disable();byte[] config=Files.readAllBytes(folder.resolve("config.yml"));
+        FakePaper now=new FakePaper(folder).essentials();now.online.put(leader.id,leader.player);now.enable();
+        yes(now.run(leader,"guild info").toString().contains("Old words"),"0.6.2 guilds load after updating "+leader.seen);
+        yes(Arrays.equals(config,Files.readAllBytes(folder.resolve("config.yml"))),"0.6.2 config needs no rewrite");
+        Thread.sleep(1050);now.run(leader,"guild description New words");now.disable();
+        FakePaper back=new FakePaper(folder).essentials();back.online.put(leader.id,leader.player);back.enable(FakePaper.released("EloadoaGuilds-0.6.2.jar"));
+        yes(back.run(leader,"guild info").toString().contains("New words"),"guilds load after rolling back to 0.6.2");back.disable();
     }
 }
