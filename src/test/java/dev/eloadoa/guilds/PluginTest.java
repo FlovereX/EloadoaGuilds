@@ -12,6 +12,7 @@ public final class PluginTest {
         mutes(root);
         muteFailures(root);
         config(root);
+        donations(root);
         System.out.println("PASS: "+checks+" guild plugin startup, mute and donation checks.");
     }
     /** Stores a two-member guild the way the released plugin does, then starts the plugin on it. */
