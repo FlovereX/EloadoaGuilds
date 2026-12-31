@@ -321,6 +321,11 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
         if(!p.hasPermission(CHAT))throw new Denied("You cannot send guild chat messages.");
         Guild g=service.requireGuild(p.getUniqueId()); String text=raw.strip();
         if(text.isEmpty() || text.length()>250 || text.codePoints().anyMatch(Character::isISOControl)) throw new Denied("Usage: /gc <message> (1-250 characters)");
+        switch(MuteCheck.of(p.getUniqueId())){
+            case MUTED->throw new Denied("You are muted and cannot use guild chat.");
+            case UNAVAILABLE->throw new Denied("Your mute status could not be checked, so the message was not sent. Try again or contact staff.");
+            case CLEAR->{}
+        }
         long now=System.currentTimeMillis();
         if(now-lastChat.getOrDefault(p.getUniqueId(),0L)<1000L) throw new Denied("Please slow down.");
         lastChat.put(p.getUniqueId(),now);
