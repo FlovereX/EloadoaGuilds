@@ -142,5 +142,6 @@ public class GuildServiceTest {
         ProgressionTest.run();
         ExtrasTest.run();
         HeadCacheTest.run();
+        PluginTest.run();
     }
 }
