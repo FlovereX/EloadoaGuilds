@@ -29,12 +29,9 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private GuildService service;
     private ActivePlayTracker activity;
     private boolean xpEnabled, chatTags;
-    private ForemanHook foreman;
+    private boolean foremanEnabled;
     private MemberHeads memberHeads;
     private Runnable unregisterPlaceholders;
-    private final DonationTracker donations=new DonationTracker(Bukkit::getCurrentTick);
-    private static final int FOREMAN_ATTEMPTS=10;
-    private boolean foremanWarned;
     private int activeMinutes;
     private Set<String> xpWorlds=Set.of();
     private static final String EARN="eloadoa.guilds.earn-xp";
@@ -82,16 +79,14 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
                 else getLogger().warning("Guild placeholder registration failed.");
             }catch(RuntimeException|LinkageError e){getLogger().log(Level.WARNING,"Guild placeholders unavailable",e);}
         }
-        if(getConfig().getBoolean("foreman.enabled",true)&&getServer().getPluginManager().isPluginEnabled("Skript")){
-            try{foreman=new ForemanHook(Objects.requireNonNull(getServer().getPluginManager().getPlugin("Skript")));getLogger().info("Read-only Eloadoa Foreman hook enabled.");}
-            catch(ReflectiveOperationException|RuntimeException|LinkageError e){getLogger().log(Level.WARNING,"Foreman hook unavailable; guild donations disabled.",e);}
-        }
+        foremanEnabled=getConfig().getBoolean("foreman.enabled",true);
+        PluginCommand reports=Objects.requireNonNull(getCommand("guilddonation"));
+        reports.setExecutor(this::donationReport);reports.setTabCompleter((sender,command,label,args)->List.of());
         getLogger().info("EloadoaGuilds enabled: "+service.all().size()+" guilds loaded.");
     }
     @Override public void onDisable() {
         for (Player p : Bukkit.getOnlinePlayers()) if (p.getOpenInventory().getTopInventory().getHolder() instanceof Menu) p.closeInventory();
         if(unregisterPlaceholders!=null)unregisterPlaceholders.run();
-        donations.clear();
         if(memberHeads!=null)memberHeads.clear();
         lastChat.clear(); lastInvite.clear(); lastMutation.clear(); if(activity!=null)activity.clear();
     }
@@ -113,7 +108,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
         return xpEnabled&&p.hasPermission(USE)&&p.hasPermission(EARN)&&p.getGameMode()==GameMode.SURVIVAL
             &&!p.isDead()&&!p.isFlying()&&xpWorlds.contains(p.getWorld().getName());
     }
-    private void resetTracking(UUID id){activity.reset(id);donations.reset(id);}
+    private void resetTracking(UUID id){activity.reset(id);}
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void onPublicChat(AsyncChatEvent event){
         if(!chatTags)return;
@@ -126,50 +121,33 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private boolean donationEligible(Player p){
         return p.hasPermission(USE)&&p.getGameMode()==GameMode.SURVIVAL&&!p.isDead()&&xpWorlds.contains(p.getWorld().getName());
     }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onDonationCommand(PlayerCommandPreprocessEvent event){
-        Player p=event.getPlayer();
-        if(foreman==null||!donationEligible(p)||!event.getMessage().strip().equalsIgnoreCase("/donate"))return;
-        UUID id=p.getUniqueId();Guild g=service.find(id).orElse(null);
-        if(g==null)return;
-        OptionalLong before=readForeman(g,id);
-        if(before.isEmpty()){donations.repeated(id);return;}
-        DonationTracker.Pending pending=donations.begin(id,g.id(),before.getAsLong());
-        if(pending!=null)Bukkit.getScheduler().runTask(this,()->settleDonation(p,pending,1));
-    }
-    /** Compares against the baseline once a valid reading is available. An unreadable total keeps the baseline. */
-    private void settleDonation(Player p,DonationTracker.Pending pending,int attempt){
-        UUID id=p.getUniqueId();
-        if(!donations.current(id,pending))return;
-        Guild current=service.find(id).orElse(null);
-        if(foreman==null||!p.isOnline()||!donationEligible(p)||current==null){donations.reset(id);return;}
-        OptionalLong after=readForeman(current,id);
-        if(after.isEmpty()||!donations.readable(pending,after.getAsLong())){
-            if(attempt>=FOREMAN_ATTEMPTS)donations.reset(id);
-            else Bukkit.getScheduler().runTaskLater(this,()->settleDonation(p,pending,attempt+1),20L);
-            return;
+    /**
+     * The Foreman script reports each donation here after taking the items and updating its own totals.
+     * Only the server console itself may report: permissions, operator status, RCON and command blocks do not count.
+     * Nothing may be thrown back into the script.
+     */
+    private boolean donationReport(CommandSender sender,Command command,String label,String[] args){
+        if(sender!=Bukkit.getConsoleSender()){
+            sender.sendMessage("Only the Foreman script can report donations.");
+            getLogger().warning("Refused a donation report from "+sender.getName()+".");return true;
         }
-        if(donations.excessive(pending,after.getAsLong()))
-            getLogger().warning("Foreman total of "+p.getName()+" rose by more than one stack per /donate command; no guild credit given.");
-        long amount=donations.finish(id,pending,current.id(),after.getAsLong());
-        try{if(amount>0&&service.donate(id,current.id(),amount))msg(p,"Guild Foreman contribution: +"+amount+" materials!");}
-        catch(Denied e){error(p,e.getMessage());}
-    }
-    /** Empty means "cannot tell right now". Only a hook that no longer fits Skript is switched off. */
-    private OptionalLong readForeman(Guild g,UUID id){
-        // Credited materials were part of the total once, so they still count as history after a restart.
-        if(g!=null&&g.members().containsKey(id))donations.history(id,g.members().get(id).donations());
+        if(!foremanEnabled)return true;
+        DonationReport report;
+        try{report=DonationReport.parse(args);}
+        catch(IllegalArgumentException e){getLogger().warning("Ignored an invalid donation report: "+e.getMessage());return true;}
+        Player p=Bukkit.getPlayer(report.player());
+        if(p==null||!donationEligible(p))return true;
         try{
-            // A missing value reads as zero; the tracker decides whether that can be trusted.
-            OptionalLong total=OptionalLong.of(foreman.total(id).orElse(0));
-            foremanWarned=false;return total;
-        }catch(IllegalAccessException|LinkageError e){
-            foreman=null;donations.clear();getLogger().log(Level.WARNING,"Foreman hook disabled: this Skript version is not supported.",e);
-        }catch(ReflectiveOperationException|RuntimeException e){
-            if(!foremanWarned)getLogger().log(Level.WARNING,"Foreman total could not be read; donation credit waits for a valid reading.",e);
-            foremanWarned=true;
+            switch(service.donate(report.player(),report.amount(),report.id())){
+                case CREDITED -> msg(p,"Guild Foreman contribution: +"+report.amount()+" materials!");
+                case DUPLICATE -> getLogger().warning("Ignored a repeated donation report "+report.id()+".");
+                case NO_GUILD -> {}
+            }
+        }catch(RuntimeException|LinkageError e){
+            getLogger().log(Level.SEVERE,"Donation "+report.id()+" of "+report.amount()+" by "+report.player()+" got no guild credit. It will not be retried.",e);
+            error(p,"The Foreman accepted your donation, but guild credit could not be saved. Contact staff.");
         }
-        return OptionalLong.empty();
+        return true;
     }
     private void markActivity(Player p){if(eligible(p))activity.activity(p.getUniqueId(),now());}
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
@@ -221,7 +199,6 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         resetTracking(e.getPlayer().getUniqueId());
-        if(foreman!=null)readForeman(service.find(e.getPlayer().getUniqueId()).orElse(null),e.getPlayer().getUniqueId()).ifPresent(total->donations.observe(e.getPlayer().getUniqueId(),total));
         if(service.find(e.getPlayer().getUniqueId()).isPresent()){memberHeads.remember(e.getPlayer());refreshMemberHeads(e.getPlayer().getUniqueId());}
         try { service.refreshName(e.getPlayer().getUniqueId(),e.getPlayer().getName()); }
         catch (Denied ex) { error(e.getPlayer(),ex.getMessage()); }
@@ -610,7 +587,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private void foremanMenu(Player p){
         Guild g=service.requireGuild(p.getUniqueId());long count=g.extras().donations();
         Menu m=menu(p,"FOREMAN CONTRIBUTIONS",45);border(m);
-        put(m,13,Material.BRICKS,"Community Foreman",GOLD,null,foreman==null?"Integration unavailable.":"Verified /donate materials counted for your guild.",
+        put(m,13,Material.BRICKS,"Community Foreman",GOLD,null,!foremanEnabled||!getServer().getPluginManager().isPluginEnabled("Skript")?"Integration unavailable.":"Verified /donate materials counted for your guild.",
             "Guild total: "+count,"Your current membership: "+g.members().get(p.getUniqueId()).donations(),"Does not alter community phases or grant XP.");
         int[] goals={64,512,4096};String[] titles={"Helping hand","Master builders","Community champions"};
         for(int i=0;i<goals.length;i++)put(m,20+i*2,count>=goals[i]?Material.GOLD_INGOT:Material.GRAY_DYE,titles[i],count>=goals[i]?GOLD:NamedTextColor.GRAY,null,

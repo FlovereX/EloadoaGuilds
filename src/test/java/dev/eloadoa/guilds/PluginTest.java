@@ -13,6 +13,7 @@ public final class PluginTest {
         muteFailures(root);
         config(root);
         donations(root);
+        crashes(root);
         released(root);
         System.out.println("PASS: "+checks+" guild plugin startup, mute and donation checks.");
     }
@@ -99,76 +100,129 @@ public final class PluginTest {
         yes(paper.plugin.isEnabled()&&Arrays.equals(wrongType,Files.readAllBytes(typed.resolve("config.yml"))),"wrong value type is not rewritten");
         yes(paper.log.stream().anyMatch(l->l.startsWith("WARNING")&&l.contains("max-guilds")),"wrong value type is named in the log");
     }
-    /** One player, one guild and a Foreman counter the test can break. */
-    private static final class Donor {
-        Object total;boolean fail;final FakePaper paper;final FakePaper.Client player;final Path file;
-        Donor(Path folder,Object total,FakePaper.Client existing)throws Exception{
-            this.total=total;paper=new FakePaper(folder).essentials().skript();
+    /** Follows /donate in the Foreman script: the report is sent last, and only for what was taken. */
+    private static final class Foreman {
+        final FakePaper paper;final FakePaper.Client player;final Path file;
+        int held,remaining=100_000;Object total=0;String lastId;
+        Foreman(Path folder,FakePaper.Client existing)throws Exception{
+            paper=new FakePaper(folder).essentials().skript();file=folder.resolve("guilds.properties");
             player=existing==null?paper.join("Leader"):existing;if(existing!=null)paper.online.put(existing.id,existing.player);
-            file=folder.resolve("guilds.properties");
-            ch.njol.skript.variables.Variables.source=name->{if(fail)throw new IllegalStateException("simulated Skript failure");return this.total;};
+            ch.njol.skript.variables.Variables.source=name->total;
             if(existing==null)start(paper,player,paper.join("Member"));else paper.enable();
             paper.fire(new org.bukkit.event.player.PlayerJoinEvent(player.player,(String)null));
         }
-        void begin()throws Exception{paper.fire(new org.bukkit.event.player.PlayerCommandPreprocessEvent(player.player,"/donate",new HashSet<>()));}
-        void donate(Object after)throws Exception{begin();total=after;paper.tick(1);}
+        void donate()throws Exception{
+            paper.fire(new org.bukkit.event.player.PlayerCommandPreprocessEvent(player.player,"/donate",new HashSet<>()));
+            int take=Math.min(held,remaining);if(take<=0)return;
+            held-=take;remaining-=take;if(total instanceof Integer n)total=n+take;
+            report(take,lastId=UUID.randomUUID().toString());
+        }
+        boolean report(Object amount,String id){return paper.console("guilddonation "+player.id+" "+amount+" "+id);}
+        void give(int amount)throws Exception{held=amount;donate();}
         long credited()throws Exception{return new GuildService(file,10,500,600,java.time.Clock.systemUTC(),e->{}).requireGuild(player.id).members().get(player.id).donations();}
+        Foreman restart()throws Exception{paper.disable();return new Foreman(file.getParent(),player);}
     }
     private static void donations(Path root)throws Exception{
-        Donor d=new Donor(root.resolve("d-start"),1000,null);
-        d.donate(1064);yes(d.credited()==64,"normal donation credited");
-        d.total="not a number";d.begin();d.total=1128;d.paper.tick(1);
-        yes(d.credited()==64,"no baseline, no guess");
-        d.donate(1192);yes(d.credited()==128,"one bad reading does not switch off donation credit");
-        d.total=1192;d.begin();d.fail=true;d.paper.tick(1);d.fail=false;d.total=1256;d.paper.tick(40);
-        yes(d.credited()==192,"baseline survives a failed check and is credited when readings resume");
-        d.paper.tick(400);yes(d.credited()==192,"resumed reading is credited once");
-        d.donate(1320);yes(d.credited()==256,"next donation counts only its own materials");
-        // Two commands while readings are bad share the first baseline.
-        d.begin();d.fail=true;d.paper.tick(1);d.begin();d.fail=false;d.total=1448;d.paper.tick(40);
-        yes(d.credited()==384,"overlapping donations are credited once in total");
-        d.begin();d.fail=true;d.paper.tick(1200);d.fail=false;d.total=5000;d.paper.tick(1200);
-        yes(d.credited()==384,"an unreadable donation is eventually dropped, not credited late");
-        d.donate(5064);yes(d.credited()==448,"tracking continues after a long outage");
-        // A counter that briefly reads empty or low must not turn history into new credit.
-        for(Object glitch:new Object[]{null,0,12}){
-            Donor g=new Donor(root.resolve("d-glitch-"+glitch),5000,null);
-            g.donate(5064);g.total=glitch;g.donate(5128);
-            yes(g.credited()<=128,"brief "+glitch+" reading never credits history: "+g.credited());
-            g.donate(5192);yes(g.credited()>=128&&g.credited()<=192,"credit continues after a brief "+glitch+" reading");
+        Foreman f=new Foreman(root.resolve("f-normal"),null);
+        f.give(64);yes(f.credited()==64,"accepted donation is credited exactly: "+f.credited());
+        yes(f.player.saw("+64"),"player is told about guild credit");
+        f.give(0);f.donate();f.paper.tick(400);yes(f.credited()==64,"empty hand earns nothing");
+        f.remaining=0;f.give(64);f.paper.tick(400);yes(f.credited()==64&&f.held==64,"a refused material earns nothing");
+        f.remaining=10;f.give(64);yes(f.credited()==74&&f.held==54,"a partly accepted stack credits only the accepted part: "+f.credited());
+        f.remaining=100_000;for(int i=1;i<=20;i++)f.give(i);
+        yes(f.credited()==74+210,"twenty donations in one tick all count: "+f.credited());
+        // The same donation again, straight away and after a restart.
+        long before=f.credited();f.report(20,f.lastId);f.report(64,f.lastId.toUpperCase(Locale.ROOT));
+        yes(f.credited()==before,"repeated donation ID is refused");
+        String used=f.lastId;Foreman g=f.restart();
+        yes(g.credited()==before,"credit survives a restart");
+        g.report(20,used);yes(g.credited()==before,"repeated donation ID is refused after a restart");
+        g.give(5);yes(g.credited()==before+5,"new donations count after a restart");
+        // The Foreman counter no longer matters, whatever it says.
+        for(Object broken:new Object[]{null,0,12,5000,1_000_000,"not a number",-5}){
+            long now=g.credited();g.total=broken;for(int i=0;i<80;i++)g.donate();
+            g.total=5000;g.donate();g.paper.tick(1300);g.donate();g.paper.tick(1300);
+            yes(g.credited()==now,"counter "+broken+" then recovery credits nothing");
+            g.total=broken;g.give(3);yes(g.credited()==now+3,"real donation still counts while the counter reads "+broken);
         }
-        Donor before=new Donor(root.resolve("d-restart"),5000,null);before.donate(5064);before.paper.disable();
-        Donor after=new Donor(root.resolve("d-restart"),null,before.player);after.donate(5128);
-        yes(after.credited()<=128,"empty reading after a restart never credits history: "+after.credited());
-        Donor unknown=new Donor(root.resolve("d-unknown"),null,null);unknown.donate(5000);
-        yes(unknown.credited()==0,"history of a player never seen before is not credited");
-        Donor first=new Donor(root.resolve("d-first"),null,null);first.donate(64);
-        yes(first.credited()==64,"a first ever donation still counts");
-        // The two sequences found in review, through the real plugin.
-        Donor partial=new Donor(root.resolve("d-partial"),5000,null);partial.donate(5064);partial.total=12;partial.donate(5000);
-        yes(partial.credited()==64,"partly recovered total credits nothing: "+partial.credited());
-        Donor saved=new Donor(root.resolve("d-saved"),5000,null);saved.donate(5064);saved.paper.disable();
-        Donor again=new Donor(root.resolve("d-saved"),12,saved.player);again.donate(5128);
-        yes(again.credited()==64,"low reading after a restart credits nothing: "+again.credited());
-        again.donate(5192);yes(again.credited()==128,"credit continues once the total is right again");
-        // A real reset keeps its new counter. It is accepted after a minute, then counts in full.
-        Donor reset=new Donor(root.resolve("d-reset"),5000,null);reset.donate(5064);reset.total=0;
-        reset.donate(64);yes(reset.credited()==64,"a sudden low total is not trusted at once");
-        reset.paper.tick((int)DonationTracker.CONFIRM_TICKS);reset.donate(128);reset.donate(160);
-        yes(reset.credited()==160,"donations count again after a real Foreman reset: "+reset.credited());
-        Donor emptied=new Donor(root.resolve("d-emptied"),5000,null);emptied.donate(5064);emptied.paper.disable();
-        Donor next=new Donor(root.resolve("d-emptied"),null,emptied.player);next.paper.tick((int)DonationTracker.CONFIRM_TICKS);next.donate(64);
-        yes(next.credited()==128,"deleted Foreman totals are accepted a minute after joining");
-        // A check that first reads low waits for the right total instead of losing the donation.
-        Donor dip=new Donor(root.resolve("d-dip"),1000,null);dip.begin();dip.total=12;dip.paper.tick(1);dip.total=1064;dip.paper.tick(40);
-        yes(dip.credited()==64,"a brief low total during the check keeps the donation");
-        // Several stacks handed in before one check all count, but not more than was handed in.
-        Donor several=new Donor(root.resolve("d-several"),1000,null);several.begin();several.total=1064;several.begin();several.total=1128;several.begin();several.total=1160;several.paper.tick(1);
-        yes(several.credited()==160,"three quick donations all count");
-        several.donate(1160+65);yes(several.credited()==160&&several.paper.log.toString().contains("more than one stack"),"a rise larger than the command explains is refused and logged");
-        Donor left=new Donor(root.resolve("d-left"),1000,null);left.begin();left.fail=true;left.paper.tick(1);left.fail=false;
-        left.paper.fire(new org.bukkit.event.player.PlayerQuitEvent(left.player.player,(String)null));left.total=1064;left.paper.tick(60);
-        yes(left.credited()==0,"leaving drops an unverified donation");
+        forged(g);
+        broken(g);
+        // Not eligible, no guild, or integration switched off.
+        long kept=g.credited();g.player.denied.add("eloadoa.guilds.use");g.give(9);g.player.denied.clear();
+        yes(g.credited()==kept,"player without guild access earns nothing");
+        var stranger=g.paper.join("Stranger");
+        yes(g.paper.console("guilddonation "+stranger.id+" 7 "+UUID.randomUUID())&&g.credited()==kept,"player without a guild is ignored");
+        g.paper.quit(g.player);g.report(7,UUID.randomUUID().toString());yes(g.credited()==kept,"offline player is ignored");
+        g.player.online=true;g.paper.disable();
+        yes(!g.report(7,UUID.randomUUID().toString())&&g.credited()==kept,"disabled plugin accepts nothing and changes nothing");
+        Path config=g.file.getParent().resolve("config.yml");
+        Files.writeString(config,Files.readString(config).replace("foreman:\n  enabled: true","foreman:\n  enabled: false"));
+        Foreman off=new Foreman(g.file.getParent(),g.player);off.give(8);
+        yes(off.paper.plugin.isEnabled()&&off.credited()==kept,"foreman.enabled: false gives no credit");
+        // Skript missing entirely.
+        FakePaper alone=new FakePaper(root.resolve("f-alone")).essentials();start(alone,alone.join("Leader"),alone.join("Member"));
+        yes(alone.plugin.isEnabled(),"plugin runs without Skript");
+        Foreman capped=new Foreman(root.resolve("f-many"),null);
+        for(int i=0;i<1100;i++)capped.give(1);
+        yes(capped.credited()==1100,"many donations all count");
+        capped.report(1,capped.lastId);yes(capped.credited()==1100,"newest IDs are always remembered");
+        yes(Files.size(capped.file)<100_000,"remembered IDs stay bounded: "+Files.size(capped.file));
+    }
+    /** Only the server console may report, whatever permissions a sender holds. */
+    private static void forged(Foreman g)throws Exception{
+        long before=g.credited();String line="guilddonation "+g.player.id+" 64 ";
+        g.paper.as(g.player.player,line+UUID.randomUUID());
+        for(Class<? extends org.bukkit.command.CommandSender> type:List.of(org.bukkit.command.RemoteConsoleCommandSender.class,org.bukkit.command.BlockCommandSender.class,
+                org.bukkit.command.ProxiedCommandSender.class,org.bukkit.entity.minecart.CommandMinecart.class,org.bukkit.command.ConsoleCommandSender.class))
+            g.paper.as(FakePaper.stub(type,Map.of("getName",a->"Forger","hasPermission",a->true,"isOp",a->true)),line+UUID.randomUUID());
+        yes(g.credited()==before,"players with every permission, RCON, command blocks and console look-alikes are refused");
+        yes(g.paper.commands.containsKey("guilddonation"),"report command exists");
+        yes(g.paper.plugin.getDescription().getPermissions().stream().anyMatch(p->p.getName().equals("eloadoa.guilds.donation-report")&&p.getDefault()==org.bukkit.permissions.PermissionDefault.OP),"command is hidden from ordinary players");
+    }
+    private static void broken(Foreman g)throws Exception{
+        long before=g.credited();
+        for(String amount:List.of("0","-1","-64","100","4988","1.5","64.0","1e2","+5","05","NaN","<none>","","99999999999999999999"))g.report(amount,UUID.randomUUID().toString());
+        for(String id:List.of("","<none>","1-1-1-1-1","not-a-uuid","{_donation}"))g.report(5,id);
+        g.paper.console("guilddonation");g.paper.console("guilddonation "+g.player.id);g.paper.console("guilddonation nobody 5 "+UUID.randomUUID());
+        g.paper.console("guilddonation "+g.player.id+" 5 "+UUID.randomUUID()+" extra");
+        yes(g.credited()==before,"malformed reports are refused: "+g.credited());
+        yes(g.paper.log.stream().anyMatch(l->l.startsWith("WARNING")&&l.contains("donation report")),"malformed reports are logged");
+        g.report(99,UUID.randomUUID().toString());yes(g.credited()==before+99,"largest possible stack is accepted");
+        // Disk failure: neither credit nor ID is kept, and the command does not throw into the script.
+        Path aside=g.file.resolveSibling("aside");Files.move(g.file,aside);Files.createDirectories(g.file.resolve("blocked"));
+        long shown=before+99;String id=UUID.randomUUID().toString();g.player.seen.clear();
+        yes(g.report(5,id),"failed save does not break the script");
+        yes(!g.player.saw("+5")&&g.player.saw("guild credit"),"player is told the guild credit was not saved "+g.player.seen);
+        Files.delete(g.file.resolve("blocked"));Files.delete(g.file);Files.move(aside,g.file);
+        yes(g.credited()==shown,"failed save leaves the previous data");
+        g.report(5,id);yes(g.credited()==shown+5,"an uncredited donation did not use up its ID");
+        try(var files=Files.list(g.file.getParent())){yes(files.noneMatch(x->x.toString().endsWith(".tmp")),"no temporary files after a failed save");}
+    }
+    /** Kills a separate process while it saves donations. Credit and IDs must always match. */
+    private static void crashes(Path root)throws Exception{
+        String path=Path.of(PluginTest.class.getProtectionDomain().getCodeSource().getLocation().toURI())+java.io.File.pathSeparator+Path.of(FakePaper.build().toURI());
+        for(int round=0;round<6;round++){
+            Path file=root.resolve("crash-"+round+".properties");
+            Path ids=root.resolve("crash-"+round+".ids");Process child=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-cp",path,CrashWriter.class.getName(),file.toString())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(ids.toFile()).start();
+            for(int i=0;i<2000&&Files.size(ids)<37L*(20+round*7);i++)Thread.sleep(5);
+            Thread.sleep(round);child.destroyForcibly().waitFor();
+            List<String> done=Files.readAllLines(ids).stream().filter(x->x.length()==36).toList();
+            GuildService after=new GuildService(file,10,500,600,java.time.Clock.systemUTC(),e->{});
+            long total=after.requireGuild(CrashWriter.PLAYER).extras().donations();
+            yes(done.size()>=20&&(total==done.size()*3L||total==done.size()*3L+3),"killed while saving: every confirmed donation kept, at most one unconfirmed: "+total+" for "+done.size());
+            Properties saved=new Properties();try(var in=Files.newInputStream(file)){saved.load(in);}
+            yes(saved.getProperty("donations.recent").split(",").length*3L==total,"stored IDs match stored credit exactly");
+            for(String id:done)after.donate(CrashWriter.PLAYER,3,UUID.fromString(id));
+            yes(after.requireGuild(CrashWriter.PLAYER).extras().donations()==total,"replaying everything after the crash credits nothing");
+        }
+    }
+    public static final class CrashWriter {
+        static final UUID PLAYER=new UUID(7,7);
+        public static void main(String[] args)throws Exception{
+            GuildService s=new GuildService(Path.of(args[0]),10,500,600,java.time.Clock.systemUTC(),e->{});s.create(PLAYER,"Crasher","Crash Test");
+            while(true){UUID id=UUID.randomUUID();s.donate(PLAYER,3,id);System.out.println(id);System.out.flush();}
+        }
     }
     /** Guild data and config must load both after updating and after rolling back. */
     private static void released(Path root)throws Exception{
@@ -180,8 +234,10 @@ public final class PluginTest {
         FakePaper now=new FakePaper(folder).essentials();now.online.put(leader.id,leader.player);now.enable();
         yes(now.run(leader,"guild info").toString().contains("Old words"),"0.6.2 guilds load after updating "+leader.seen);
         yes(Arrays.equals(config,Files.readAllBytes(folder.resolve("config.yml"))),"0.6.2 config needs no rewrite");
+        String id=UUID.randomUUID().toString();now.console("guilddonation "+leader.id+" 40 "+id);
         Thread.sleep(1050);now.run(leader,"guild description New words");now.disable();
         FakePaper back=new FakePaper(folder).essentials();back.online.put(leader.id,leader.player);back.enable(FakePaper.released("EloadoaGuilds-0.6.2.jar"));
-        yes(back.run(leader,"guild info").toString().contains("New words"),"guilds load after rolling back to 0.6.2");back.disable();
+        yes(back.run(leader,"guild info").toString().contains("New words"),"guilds load after rolling back to 0.6.2");
+        yes(new GuildService(folder.resolve("guilds.properties"),10,500,600,java.time.Clock.systemUTC(),e->{}).requireGuild(leader.id).extras().donations()==40,"donation credit survives a rollback");back.disable();
     }
 }
