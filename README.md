@@ -1,15 +1,16 @@
-# EloadoaGuilds 0.6.2
+# EloadoaGuilds 0.7.0
 
 For Eloadoa Paper 1.21.11 / Java 21.
 
-**Download:** [EloadoaGuilds-0.6.2.jar](dist/EloadoaGuilds-0.6.2.jar) (latest compiled version). Install on the Eloadoa backend only, not Velocity or Seven Crowns. Core features require no database or additional plugins. PlaceholderAPI and Skript are optional integrations.
+**Download:** [EloadoaGuilds-0.7.0.jar](dist/EloadoaGuilds-0.7.0.jar) (latest compiled version). Install on the Eloadoa backend only, not Velocity or Seven Crowns. Core features require no database or additional plugins. PlaceholderAPI and Skript are optional integrations.
 
 ## Install
 1. Schedule a restart, stop the Eloadoa Paper backend and back up its plugin data.
-2. Remove the old EloadoaGuilds JAR from plugins/ and upload EloadoaGuilds-0.6.2.jar. Keep plugins/EloadoaGuilds/ intact. Never run two versions together.
-3. Start Paper. Look for "EloadoaGuilds enabled: 0 guilds loaded." (or existing count).
-4. Verify /plugins and /guild on a regular, non-OP account.
-5. If the server already has a plugin claiming /guild or /gc, use /eloadoaguilds:guild or /eloadoaguilds:gc and resolve the conflict before launch.
+2. Remove the old EloadoaGuilds JAR from plugins/ and upload EloadoaGuilds-0.7.0.jar. Keep plugins/EloadoaGuilds/ intact. Never run two versions together.
+3. In the same restart, replace the Foreman script with `eloadoa-foreman2.sk` from the [0.7.0 release](https://github.com/FlovereX/EloadoaGuilds/releases/tag/v0.7.0). Without it, `/donate` works but earns no guild credit. Its `INSTALL.md` has the full steps, checklist and rollback.
+4. Start Paper. Look for "EloadoaGuilds enabled: 0 guilds loaded." (or existing count).
+5. Verify /plugins and /guild on a regular, non-OP account.
+6. If the server already has a plugin claiming /guild or /gc, use /eloadoaguilds:guild or /eloadoaguilds:gc and resolve the conflict before launch.
 
 ## Commands
 - /guild — dashboard; /guild help — contextual help
@@ -160,8 +161,8 @@ Version 0.6.0 accepts schema 1 and 2, retaining prior guild IDs, members, roles,
 - With TAB and PlaceholderAPI installed, validate the placeholder and rank formatting on a tagged guild. Test public chat and /gc separately.
 
 ## Build
-Source requires a Java 21 JDK and Maven. Run mvn clean package. The test phase runs the standalone GuildServiceTest harness; artifact at target/EloadoaGuilds-0.6.2.jar. Paper API and PlaceholderAPI are provided dependencies, not bundled.
-The delivered artifact was compiled with ECJ against the Paper 1.21.11 API snapshot and PlaceholderAPI 2.11.6, targeting Java 21, and passed 269 standalone checks (61 service, 158 progression/migration, 36 challenge/cosmetic/Foreman, 14 skin-cache checks). Maven build instructions are provided for future development. Live Paper startup, actual GUIs, and installed TAB/Skript hook behavior still require on-server verification.
+Source requires a Java 21 JDK and Maven. Run mvn clean package. The test phase runs the standalone GuildServiceTest harness; artifact at target/EloadoaGuilds-0.7.0.jar. Paper API and PlaceholderAPI are provided dependencies, not bundled.
+The 0.7.0 JAR is the output of that Maven build, which passes 396 standalone checks (75 service, 158 progression/migration, 30 challenge/cosmetic, 14 skin-cache, 119 plugin startup, mute and donation). Bedrock players and installed TAB behavior still require on-server verification.
 
 ## Bedrock / Floodgate compatibility
 

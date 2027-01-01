@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 - Guild chat (`/gc`, `/guild chat`) now respects EssentialsX mutes and is refused when the mute cannot be checked.
 - A malformed `config.yml` is reported and left unchanged instead of being replaced with defaults.
 - Foreman credit now comes from the donation report sent by the updated Foreman script, with a unique ID per donation. The plugin no longer reads Foreman totals, so resets and wrong totals cannot create credit. **The updated script is required for guild donation credit.**
