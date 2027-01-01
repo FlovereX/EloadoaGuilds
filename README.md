@@ -83,9 +83,15 @@ Test with `/papi parse me %eloadoaguilds_tag_colored%`, then `/tab reload`. This
 
 ## Community Foreman (Skript)
 
-The optional read-only hook uses Eloadoa's existing `/donate` and global Skript variable `eloadoa::foreman-v2::players::<UUID>::total`. It captures the total immediately before the normal player command and reads the actual positive delta on the next server tick. It never changes Skript variables, donations, unlock permissions, project phases, inventory, money or guild XP. Commands that donate zero items earn zero credit. Repeated commands in a tick are coalesced. Historical donations are intentionally not attributed; only new successful donations by a current guild member are tracked. If a player changes guild/world/mode or disconnects before verification, or a server shuts down before the scheduled check, the guild gets no credit for that unverified delta (Foreman itself is unaffected). Direct admin edits, aliases, other donation commands, or an entirely different Foreman script are not supported. Existing Skript data remains the authority.
+The optional read-only hook uses Eloadoa's existing `/donate` and global Skript variable `eloadoa::foreman-v2::players::<UUID>::total`. It captures the total immediately before the normal player command and reads the actual positive delta on the next server tick. It never changes Skript variables, donations, unlock permissions, project phases, inventory, money or guild XP. Commands that donate zero items earn zero credit. Repeated commands in a tick are coalesced. If the total is briefly unreadable after a donation, the plugin keeps the original baseline and checks again for about ten seconds, then drops that donation. A total that briefly reads empty or low never turns past donations into new credit. From an empty counter, at most one stack (64) is accepted as a first donation. Historical donations are intentionally not attributed; only new successful donations by a current guild member are tracked. If a player changes guild/world/mode or disconnects before verification, or a server shuts down before the scheduled check, the guild gets no credit for that unverified delta (Foreman itself is unaffected). Direct admin edits, aliases, other donation commands, or an entirely different Foreman script are not supported. Existing Skript data remains the authority.
 
 Open /guild foreman to view your current membership contribution, guild lifetime total and cosmetic achievement milestones at 64, 512 and 4096 materials. If Skript or its variable API is unavailable, the rest of the guild plugin still works.
+
+## Moderation and configuration safety
+
+- `/gc` and `/guild chat` respect EssentialsX mutes. Guild chat needs EssentialsX: if it is missing, disabled or cannot be read, the message is refused and the player is told why. Everything else in the plugin works without it.
+- If `config.yml` has a YAML mistake, the plugin logs the problem, leaves the file exactly as it is and does not start. Guild data is not touched. Fix the file and restart. The file is only rewritten when an update adds settings, and then in a single step.
+- A setting with the wrong type (for example text where a number belongs) is named in the log and its default is used. The file is not changed.
 
 ## Permissions
 - eloadoa.guilds.use (default true): guild menus and commands

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Guild chat (`/gc`, `/guild chat`) now respects EssentialsX mutes and is refused when the mute cannot be checked.
+- A malformed `config.yml` is reported and left unchanged instead of being replaced with defaults.
+- One unreadable Foreman total no longer disables donation credit, and a briefly empty or low total no longer credits past donations again.
+- No change to guild data or permissions. EssentialsX is a new optional dependency, needed for guild chat.
+
 ## 0.6.2
 - Accept default Floodgate dot-prefixed member names on create, accept, rename and reload without changing guild data schema.
 - Refuse invalid names before saving and ambiguous member-name lookups; use UUID for ambiguous names.
