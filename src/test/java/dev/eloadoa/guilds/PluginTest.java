@@ -144,8 +144,28 @@ public final class PluginTest {
         yes(unknown.credited()==0,"history of a player never seen before is not credited");
         Donor first=new Donor(root.resolve("d-first"),null,null);first.donate(64);
         yes(first.credited()==64,"a first ever donation still counts");
-        Donor reset=new Donor(root.resolve("d-reset"),5000,null);reset.donate(5064);reset.total=0;reset.donate(64);reset.donate(128);
-        yes(reset.credited()>=128&&reset.credited()<=192,"donations keep counting after Foreman itself is reset: "+reset.credited());
+        // The two sequences found in review, through the real plugin.
+        Donor partial=new Donor(root.resolve("d-partial"),5000,null);partial.donate(5064);partial.total=12;partial.donate(5000);
+        yes(partial.credited()==64,"partly recovered total credits nothing: "+partial.credited());
+        Donor saved=new Donor(root.resolve("d-saved"),5000,null);saved.donate(5064);saved.paper.disable();
+        Donor again=new Donor(root.resolve("d-saved"),12,saved.player);again.donate(5128);
+        yes(again.credited()==64,"low reading after a restart credits nothing: "+again.credited());
+        again.donate(5192);yes(again.credited()==128,"credit continues once the total is right again");
+        // A real reset keeps its new counter. It is accepted after a minute, then counts in full.
+        Donor reset=new Donor(root.resolve("d-reset"),5000,null);reset.donate(5064);reset.total=0;
+        reset.donate(64);yes(reset.credited()==64,"a sudden low total is not trusted at once");
+        reset.paper.tick((int)DonationTracker.CONFIRM_TICKS);reset.donate(128);reset.donate(160);
+        yes(reset.credited()==160,"donations count again after a real Foreman reset: "+reset.credited());
+        Donor emptied=new Donor(root.resolve("d-emptied"),5000,null);emptied.donate(5064);emptied.paper.disable();
+        Donor next=new Donor(root.resolve("d-emptied"),null,emptied.player);next.paper.tick((int)DonationTracker.CONFIRM_TICKS);next.donate(64);
+        yes(next.credited()==128,"deleted Foreman totals are accepted a minute after joining");
+        // A check that first reads low waits for the right total instead of losing the donation.
+        Donor dip=new Donor(root.resolve("d-dip"),1000,null);dip.begin();dip.total=12;dip.paper.tick(1);dip.total=1064;dip.paper.tick(40);
+        yes(dip.credited()==64,"a brief low total during the check keeps the donation");
+        // Several stacks handed in before one check all count, but not more than was handed in.
+        Donor several=new Donor(root.resolve("d-several"),1000,null);several.begin();several.total=1064;several.begin();several.total=1128;several.begin();several.total=1160;several.paper.tick(1);
+        yes(several.credited()==160,"three quick donations all count");
+        several.donate(1160+65);yes(several.credited()==160&&several.paper.log.toString().contains("more than one stack"),"a rise larger than the command explains is refused and logged");
         Donor left=new Donor(root.resolve("d-left"),1000,null);left.begin();left.fail=true;left.paper.tick(1);left.fail=false;
         left.paper.fire(new org.bukkit.event.player.PlayerQuitEvent(left.player.player,(String)null));left.total=1064;left.paper.tick(60);
         yes(left.credited()==0,"leaving drops an unverified donation");

@@ -94,6 +94,48 @@ final class ExtrasTest {
         var wrong=t.begin(a,g,1164);yes(t.finish(a,wrong,other.id(),1200)==0,"guild change blocks delta");
         var decreased=t.begin(a,g,1200);yes(t.finish(a,decreased,g,10)==0,"counter reset not awarded");
         var noChange=t.begin(a,g,10);yes(t.finish(a,noChange,g,10)==0,"failed donation not awarded");
+        // Independent review of the pull request: a low baseline followed by a partial or full recovery.
+        DonationTracker partial=new DonationTracker();partial.observe(a,5000);
+        var good=partial.begin(a,g,5000);yes(partial.finish(a,good,g,5064)==64,"donation from a correct baseline");
+        var low=partial.begin(a,g,12);long wrongCredit=partial.finish(a,low,g,5000);
+        yes(wrongCredit==0,"partly recovered total is not new credit: "+wrongCredit);
+        DonationTracker restarted=new DonationTracker();restarted.observe(a,64);
+        var stale=restarted.begin(a,g,12);wrongCredit=restarted.finish(a,stale,g,5128);
+        yes(wrongCredit==0,"history beyond the persisted guild credit is not new credit: "+wrongCredit);
+        accounting();
         System.out.println("PASS: "+checks+" challenge, cosmetic, migration and Foreman checks.");
+    }
+    /** Random donations against a real counter, with and without bad readings and restarts. */
+    private static void accounting(){
+        UUID spammer=UUID.randomUUID(),home=UUID.randomUUID();DonationTracker fast=new DonationTracker();
+        var one=fast.begin(spammer,home,12);for(int i=0;i<100;i++)fast.begin(spammer,home,12);
+        long raised=fast.finish(spammer,one,home,5000);yes(raised==0,"repeating the command does not make room for old history: "+raised);
+        UUID player=UUID.randomUUID(),guild=UUID.randomUUID();long clean=0,noisy=0,lost=0;
+        for(int seed=0;seed<400;seed++){
+            boolean bad=seed%2==1;var random=new java.util.Random(seed);var tick=new java.util.concurrent.atomic.AtomicLong();
+            DonationTracker t=new DonationTracker(tick::get);long total=random.nextInt(3)==0?0:random.nextInt(9000),stored=0;
+            t.observe(player,total);
+            for(int i=0;i<60;i++){
+                tick.addAndGet(random.nextInt(400));
+                if(bad&&random.nextInt(12)==0){t=new DonationTracker(tick::get);t.history(player,stored);t.observe(player,reading(random,total));}
+                if(random.nextInt(20)==0)total+=random.nextInt(500); // donated without a guild, never observed
+                int commands=0,wanted=1+random.nextInt(3);long given=0;DonationTracker.Pending p=null;
+                for(int c=0;c<wanted;c++){
+                    var started=t.begin(player,guild,bad?reading(random,total):total);if(p==null){p=started;given=0;commands=0;}
+                    long stack=random.nextInt(65);total+=stack;given+=stack;commands++;
+                }
+                long after=bad?reading(random,total):total,credit=p==null?0:t.finish(player,p,guild,after);
+                if(credit>given||credit>commands*DonationTracker.STACK||credit<0)throw new AssertionError("seed "+seed+" credited "+credit+" for "+given);
+                if(!bad&&credit!=given)throw new AssertionError("seed "+seed+" lost a valid donation: "+credit+" of "+given);
+                stored+=credit;if(bad){noisy+=credit;lost+=given-credit;}else clean+=credit;
+            }
+        }
+        yes(clean>0,"valid readings always credit the exact amount");
+        yes(noisy>lost,"most donations still count while some readings are bad: "+noisy+" credited, "+lost+" refused");
+    }
+    /** One in ten readings is empty, tiny, partly recovered or far too high. */
+    private static long reading(java.util.Random random,long total){
+        if(random.nextInt(10)!=0)return total;
+        return switch(random.nextInt(4)){case 0->0;case 1->Math.min(total,12);case 2->Math.max(0,total-300-random.nextInt(4000));default->total+5000+random.nextInt(9000);};
     }
 }
