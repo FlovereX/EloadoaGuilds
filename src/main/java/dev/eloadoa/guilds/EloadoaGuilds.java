@@ -33,6 +33,8 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private MemberHeads memberHeads;
     private Runnable unregisterPlaceholders;
     private final DonationTracker donations=new DonationTracker();
+    private static final int FOREMAN_ATTEMPTS=10;
+    private boolean foremanWarned;
     private int activeMinutes;
     private Set<String> xpWorlds=Set.of();
     private static final String EARN="eloadoa.guilds.earn-xp";
@@ -130,25 +132,42 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
         if(foreman==null||!donationEligible(p)||!event.getMessage().strip().equalsIgnoreCase("/donate"))return;
         UUID id=p.getUniqueId();Guild g=service.find(id).orElse(null);
         if(g==null)return;
-        try{
-            DonationTracker.Pending pending=donations.begin(id,g.id(),foreman.total(id));
-            if(pending==null)return;
-            Bukkit.getScheduler().runTask(this,()->{
-                try{
-                    if(!donations.current(id,pending))return;
-                    if(foreman==null||!p.isOnline()||!donationEligible(p)){donations.reset(id);return;}
-                    Guild current=service.find(id).orElse(null);
-                    if(current==null){donations.reset(id);return;}
-                    long amount=donations.finish(id,pending,current.id(),foreman.total(id));
-                    if(amount>0&&service.donate(id,current.id(),amount))
-                        msg(p,"Guild Foreman contribution: +"+amount+" materials!");
-                }catch(Denied e){error(p,e.getMessage());}
-                catch(ReflectiveOperationException|RuntimeException|LinkageError e){disableForeman(e);}
-            });
-        }catch(ReflectiveOperationException|RuntimeException|LinkageError e){disableForeman(e);}
+        OptionalLong before=readForeman(g,id);
+        if(before.isEmpty())return;
+        DonationTracker.Pending pending=donations.begin(id,g.id(),before.getAsLong());
+        if(pending!=null)Bukkit.getScheduler().runTask(this,()->settleDonation(p,pending,1));
     }
-    private void disableForeman(Throwable e){
-        foreman=null;donations.clear();getLogger().log(Level.WARNING,"Foreman hook disabled after a read failure.",e);
+    /** Compares against the baseline once a valid reading is available. An unreadable total keeps the baseline. */
+    private void settleDonation(Player p,DonationTracker.Pending pending,int attempt){
+        UUID id=p.getUniqueId();
+        if(!donations.current(id,pending))return;
+        Guild current=service.find(id).orElse(null);
+        if(foreman==null||!p.isOnline()||!donationEligible(p)||current==null){donations.reset(id);return;}
+        OptionalLong after=readForeman(current,id);
+        if(after.isEmpty()){
+            if(attempt>=FOREMAN_ATTEMPTS)donations.reset(id);
+            else Bukkit.getScheduler().runTaskLater(this,()->settleDonation(p,pending,attempt+1),20L);
+            return;
+        }
+        long amount=donations.finish(id,pending,current.id(),after.getAsLong());
+        try{if(amount>0&&service.donate(id,current.id(),amount))msg(p,"Guild Foreman contribution: +"+amount+" materials!");}
+        catch(Denied e){error(p,e.getMessage());}
+    }
+    /** Empty means "cannot tell right now". Only a hook that no longer fits Skript is switched off. */
+    private OptionalLong readForeman(Guild g,UUID id){
+        // Credited materials were part of the total once, so they still count as history after a restart.
+        if(g!=null&&g.members().containsKey(id))donations.observe(id,g.members().get(id).donations());
+        try{
+            OptionalLong total=foreman.total(id);
+            if(total.isEmpty()&&donations.known(id))throw new IllegalStateException("Foreman total is missing for a player who has donated");
+            foremanWarned=false;return OptionalLong.of(total.orElse(0));
+        }catch(IllegalAccessException|LinkageError e){
+            foreman=null;donations.clear();getLogger().log(Level.WARNING,"Foreman hook disabled: this Skript version is not supported.",e);
+        }catch(ReflectiveOperationException|RuntimeException e){
+            if(!foremanWarned)getLogger().log(Level.WARNING,"Foreman total could not be read; donation credit waits for a valid reading.",e);
+            foremanWarned=true;
+        }
+        return OptionalLong.empty();
     }
     private void markActivity(Player p){if(eligible(p))activity.activity(p.getUniqueId(),now());}
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
@@ -200,6 +219,7 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         resetTracking(e.getPlayer().getUniqueId());
+        if(foreman!=null)readForeman(service.find(e.getPlayer().getUniqueId()).orElse(null),e.getPlayer().getUniqueId()).ifPresent(total->donations.observe(e.getPlayer().getUniqueId(),total));
         if(service.find(e.getPlayer().getUniqueId()).isPresent()){memberHeads.remember(e.getPlayer());refreshMemberHeads(e.getPlayer().getUniqueId());}
         try { service.refreshName(e.getPlayer().getUniqueId(),e.getPlayer().getName()); }
         catch (Denied ex) { error(e.getPlayer(),ex.getMessage()); }
