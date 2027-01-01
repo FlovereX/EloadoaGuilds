@@ -40,8 +40,12 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
     private final Map<UUID,Long> lastChat = new HashMap<>();
     private final Map<UUID,Long> lastInvite = new HashMap<>(), lastMutation = new HashMap<>();
     @Override public void onEnable() {
-        saveDefaultConfig();
-        getConfig().options().copyDefaults(true);
+        SafeConfig.Loaded checked=SafeConfig.load(this);
+        if(!checked.valid()){
+            getLogger().severe("config.yml has a mistake and was left unchanged: "+checked.problem()+". EloadoaGuilds is disabled; guild data is safe. Fix the file and restart.");
+            getServer().getPluginManager().disablePlugin(this); return;
+        }
+        reloadConfig();
         activeMinutes=Math.clamp(getConfig().getInt("progression.active-minutes-per-award",5),1,60);
         activity=new ActivePlayTracker(activeMinutes);
         xpEnabled=getConfig().getBoolean("progression.enabled",true);
@@ -58,7 +62,6 @@ public final class EloadoaGuilds extends JavaPlugin implements Listener, Command
             getLogger().log(Level.SEVERE,"Guild data could not be loaded. Disabling without altering existing data.",e);
             getServer().getPluginManager().disablePlugin(this); return;
         }
-        saveConfig();
         memberHeads=new MemberHeads(this,this::refreshMemberHeads);
         for (String name : List.of("guild","gc")) {
             PluginCommand c = Objects.requireNonNull(getCommand(name));
